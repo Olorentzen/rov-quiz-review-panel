@@ -13,7 +13,13 @@ function getReviewStatus(q: Question): ReviewStatus {
   return 'unreviewed';
 }
 
-const REJECTION_REASONS = [
+/**
+ * The fixed rejection reasons, with the free-text "other".
+ *
+ * Exported so that a caller which owns its OWN decision buttons can offer the
+ * same reasons instead of inventing a second list.
+ */
+export const REJECTION_REASONS = [
   { value: 'ambiguous_stem', label: 'Ambiguous stem' },
   { value: 'bad_grounding', label: 'Bad grounding' },
   { value: 'not_instructor_voice', label: 'Not instructor voice' },
@@ -24,11 +30,48 @@ const REJECTION_REASONS = [
 
 interface QuestionEditorProps {
   question: Question | null;
-  onUpdate: (question: Question) => void;
+  /**
+   * Called with the edited question.
+   *
+   * The second argument names the field the reviewer touched. It is
+   * OPTIONAL, so a caller that only wants the question is unaffected.
+   *
+   * It matters for the answer: a caller has to be able to tell "the reviewer
+   * chose an answer" from "the answer index happens to be the same", because
+   * a choice that does not change the value is still a choice.
+   */
+  onUpdate: (question: Question, changedField?: keyof Question) => void;
   onDuplicate: (question: Question) => void;
   onDelete: (questionId: string) => void;
   learningCategories: LearningCategory[];
   groups?: GroupOption[];
+  /**
+   * Whether the Duplicate button is shown. Defaults to true, so the
+   * production review page is unchanged.
+   */
+  showDuplicate?: boolean;
+  /**
+   * Whether the Delete button is shown. Defaults to true, so the production
+   * review page is unchanged.
+   */
+  showDelete?: boolean;
+  /**
+   * Whether the Approve and Reject buttons are shown. Defaults to true.
+   *
+   * A caller that owns its OWN decision controls - the local harness, which
+   * submits an explicit versioned action - hides these so that there is one
+   * place where a decision is made.
+   */
+  showDecisionButtons?: boolean;
+  /**
+   * Whether the Review Notes field is shown. Defaults to true, so the
+   * production review page is unchanged.
+   *
+   * The local action contract has NO notes field, so a harness that shows
+   * this field would offer the reviewer something that is never persisted.
+   * Such a caller hides it.
+   */
+  showReviewNotes?: boolean;
 }
 
 export default function QuestionEditor({
@@ -38,6 +81,10 @@ export default function QuestionEditor({
   onDelete,
   learningCategories,
   groups = GROUP_OPTIONS,
+  showDuplicate = true,
+  showDelete = true,
+  showDecisionButtons = true,
+  showReviewNotes = true,
 }: QuestionEditorProps) {
   const [localQuestion, setLocalQuestion] = useState<Question | null>(null);
   const [tagInput, setTagInput] = useState('');
@@ -75,7 +122,7 @@ export default function QuestionEditor({
     setRejectionError(null);
     const updated = { ...localQuestion, [field]: value };
     setLocalQuestion(updated);
-    onUpdate(updated);
+    onUpdate(updated, field);
   };
 
   const handleOptionChange = (index: number, value: string) => {
@@ -144,32 +191,40 @@ export default function QuestionEditor({
       <div className="editor-header">
         <div className="editor-title">Question Editor</div>
         <div className="editor-actions">
-          <button
-            className="btn btn-approved"
-            onClick={() => handleSetStatus('approved')}
-            disabled={getReviewStatus(localQuestion) === 'approved'}
-          >
-            Approve
-          </button>
-          <button
-            className="btn btn-danger"
-            onClick={() => handleSetStatus('rejected')}
-            disabled={getReviewStatus(localQuestion) === 'rejected'}
-          >
-            Reject
-          </button>
-          <button
-            className="btn btn-secondary"
-            onClick={() => onDuplicate(localQuestion)}
-          >
-            Duplicate
-          </button>
-          <button
-            className="btn btn-danger"
-            onClick={() => onDelete(localQuestion.question_id)}
-          >
-            Delete
-          </button>
+          {showDecisionButtons && (
+            <>
+              <button
+                className="btn btn-approved"
+                onClick={() => handleSetStatus('approved')}
+                disabled={getReviewStatus(localQuestion) === 'approved'}
+              >
+                Approve
+              </button>
+              <button
+                className="btn btn-danger"
+                onClick={() => handleSetStatus('rejected')}
+                disabled={getReviewStatus(localQuestion) === 'rejected'}
+              >
+                Reject
+              </button>
+            </>
+          )}
+          {showDuplicate && (
+            <button
+              className="btn btn-secondary"
+              onClick={() => onDuplicate(localQuestion)}
+            >
+              Duplicate
+            </button>
+          )}
+          {showDelete && (
+            <button
+              className="btn btn-danger"
+              onClick={() => onDelete(localQuestion.question_id)}
+            >
+              Delete
+            </button>
+          )}
         </div>
       </div>
 
@@ -552,16 +607,18 @@ export default function QuestionEditor({
             </div>
           </div>
 
-          <div className="form-group">
-            <label className="form-label">Review Notes</label>
-            <textarea
-              className="form-textarea"
-              value={localQuestion.reviewNotes || ''}
-              onChange={e => handleField('reviewNotes', e.target.value)}
-              placeholder="Internal review notes..."
-              rows={2}
-            />
-          </div>
+          {showReviewNotes && (
+            <div className="form-group">
+              <label className="form-label">Review Notes</label>
+              <textarea
+                className="form-textarea"
+                value={localQuestion.reviewNotes || ''}
+                onChange={e => handleField('reviewNotes', e.target.value)}
+                placeholder="Internal review notes..."
+                rows={2}
+              />
+            </div>
+          )}
         </details>
       </div>
     </div>

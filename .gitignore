@@ -13,6 +13,14 @@ dist/
 data/
 *.log
 
+# The local review harness
+# - the manifest holds the disposable stack's credentials: never commit it
+local-review-harness.json
+# - the harness builds into its own directory
+dist-local-review/
+# - the browser test report
+test-results/
+
 # Editor
 .DS_Store
 .vscode/

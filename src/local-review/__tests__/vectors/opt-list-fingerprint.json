@@ -1,0 +1,175 @@
+{
+  "contract": {
+    "name": "review.opt_list_fingerprint",
+    "normalisation": "CRLF -> LF, then Unicode NFC; a lone CR is an error",
+    "join": "NUL byte",
+    "digest": "sha256 of the UTF-8 bytes, truncated to 16 hex characters",
+    "implementations": [
+      "pdf_ingestion.content.effective.option_list_fingerprint",
+      "postgres review.opt_list_fingerprint"
+    ]
+  },
+  "cases": [
+    {
+      "name": "empty-list",
+      "options": [],
+      "fingerprint": "e3b0c44298fc1c14",
+      "sql_fingerprint": "e3b0c44298fc1c14"
+    },
+    {
+      "name": "one-option",
+      "options": [
+        "Alpha"
+      ],
+      "fingerprint": "b1a96dd646bccaa2",
+      "sql_fingerprint": "b1a96dd646bccaa2"
+    },
+    {
+      "name": "three-options",
+      "options": [
+        "Isolate",
+        "Reset",
+        "Log"
+      ],
+      "fingerprint": "f51b2e049f825759",
+      "sql_fingerprint": "f51b2e049f825759"
+    },
+    {
+      "name": "four-options",
+      "options": [
+        "Isolate",
+        "Reset",
+        "Log",
+        "Notify"
+      ],
+      "fingerprint": "28bdaeb43e379ff2",
+      "sql_fingerprint": "28bdaeb43e379ff2"
+    },
+    {
+      "name": "five-options",
+      "options": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E"
+      ],
+      "fingerprint": "6d25484aff3eb3cb",
+      "sql_fingerprint": "6d25484aff3eb3cb"
+    },
+    {
+      "name": "empty-string-option",
+      "options": [
+        "",
+        "Beta",
+        "",
+        "Delta"
+      ],
+      "fingerprint": "4475780fe8159311",
+      "sql_fingerprint": "4475780fe8159311"
+    },
+    {
+      "name": "repeated-options",
+      "options": [
+        "Same",
+        "Same",
+        "Other",
+        "Other"
+      ],
+      "fingerprint": "21ae758bb192c5e1",
+      "sql_fingerprint": "21ae758bb192c5e1"
+    },
+    {
+      "name": "crlf-inside-an-option",
+      "options": [
+        "First line\r\nSecond line",
+        "Beta"
+      ],
+      "fingerprint": "fed75ef81a35da3b",
+      "sql_fingerprint": "fed75ef81a35da3b"
+    },
+    {
+      "name": "crlf-at-the-end",
+      "options": [
+        "Beta\r\n",
+        "Gamma"
+      ],
+      "fingerprint": "c374a0239871f8b9",
+      "sql_fingerprint": "c374a0239871f8b9"
+    },
+    {
+      "name": "unicode-nfc",
+      "options": [
+        "Isoler le circuit",
+        "Réinitialiser le contrôleur"
+      ],
+      "fingerprint": "39a04bec42dcfdc3",
+      "sql_fingerprint": "39a04bec42dcfdc3"
+    },
+    {
+      "name": "unicode-nfd-is-normalised",
+      "options": [
+        "Isoler le circuit",
+        "Réinitialiser le contrôleur"
+      ],
+      "fingerprint": "39a04bec42dcfdc3",
+      "sql_fingerprint": "39a04bec42dcfdc3"
+    },
+    {
+      "name": "emoji",
+      "options": [
+        "Open 🛢️ hatch",
+        "Close hatch"
+      ],
+      "fingerprint": "8e8a4d5dd673595d",
+      "sql_fingerprint": "8e8a4d5dd673595d"
+    },
+    {
+      "name": "whitespace-is-kept",
+      "options": [
+        "  padded  ",
+        "Beta"
+      ],
+      "fingerprint": "5374e4d66583add4",
+      "sql_fingerprint": "5374e4d66583add4"
+    },
+    {
+      "name": "case-is-kept",
+      "options": [
+        "Alpha",
+        "alpha",
+        "ALPHA"
+      ],
+      "fingerprint": "63d6d9977f9a55e7",
+      "sql_fingerprint": "63d6d9977f9a55e7"
+    },
+    {
+      "name": "nul-separator-is-the-join",
+      "options": [
+        "a",
+        "b",
+        "c"
+      ],
+      "fingerprint": "8badde10c760e9b7",
+      "sql_fingerprint": "8badde10c760e9b7"
+    },
+    {
+      "name": "lone-cr-in-first-option",
+      "options": [
+        "Alpha\rBeta",
+        "Gamma"
+      ],
+      "error": "lone_carriage_return: the content contains a lone CR",
+      "sql_error": "lone_carriage_return"
+    },
+    {
+      "name": "lone-cr-in-last-option",
+      "options": [
+        "Alpha",
+        "Gamma\r"
+      ],
+      "error": "lone_carriage_return: the content contains a lone CR",
+      "sql_error": "lone_carriage_return"
+    }
+  ]
+}
