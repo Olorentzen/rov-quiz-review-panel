@@ -5,8 +5,72 @@ contract. It drives a real browser against a real local application, a real
 PostgREST and a real disposable database.
 
 It is a HARNESS, not a second panel. It lives inside the existing review
-panel repository, it reuses that panel's own `QuestionEditor` and types, and
-it is not reachable from the production entry point.
+panel repository, it reuses that panel's own `ReviewPage` and
+`QuestionEditor`, and it is not reachable from the production entry point.
+
+---
+
+## The two local pages
+
+| Page | What it is |
+|---|---|
+| `/local-review.html` | **The panel's own `ReviewPage`**, mounted with the local contract transport. This is the point of the harness: the production page, exercised against the local contract. |
+| `/local-review-contract.html` | The contract screen: one question, one action at a time, with the versions, the diagnostics and the retry state in sight. |
+
+Neither page is in the production build: they have their own Vite config
+(`vite.local-review.config.ts`), their own build output (`dist-local-review/`)
+and their own HTML entry points.
+
+---
+
+## What was extracted, and where it lives
+
+The contract rules are SHARED code. They live in `src/review/` and are used by
+both the production page and the local harness:
+
+| Module | What it holds |
+|---|---|
+| `src/review/contractTypes.ts` | the DTOs: the snapshot, the action request, the action response, the structured refusal |
+| `src/review/digest.ts` + `sha256.ts` | the canonical option-list digest (proven against frozen Python/SQL vectors) |
+| `src/review/intent.ts` | the PATCH intent (untouched / cleared / a value) and the bound answer selection |
+| `src/review/mapping.ts` | the content view: the snapshot to the editor's question |
+| `src/review/submission.ts` | the frozen submission and how a failure is classified (conflict / refused / unknown) |
+| `src/review/transport.ts` | the transport the page talks to, and its capabilities |
+| `src/review/useContractReview.ts` | the contract mode's state: the snapshot base, the versions, the races, the conflict |
+| `src/review/ContractReviewPanel.tsx` | the snapshot's versions, its diagnostics and the actions |
+
+The LOCAL code stays local: the auth, the destination guard, the client, the
+fixtures, the transport and the entry points are in `src/local-review/`.
+
+**The direction of the dependency is one way.** A production module never
+imports `src/local-review/*`, and the shared contract code never imports it
+either. `src/review/__tests__/isolation.test.ts` enforces both.
+
+---
+
+## What the panel does, and what it does not
+
+The production `ReviewPage` behaves exactly as it always has. The contract
+mode is selected by giving the page a transport, and **only** the local entry
+point does that - there is no flag and no environment variable.
+
+In contract mode:
+
+- the editor's base is the **snapshot**, never a browse row;
+- the editor is **not actionable** until the snapshot has arrived, and it
+  stops being actionable when a snapshot fails or a conflict is raised;
+- the versions that go into a request are the ones of the snapshot the draft
+  belongs to;
+- a submission is **frozen** when it is built, and a retry sends exactly that
+  request;
+- a conflict keeps the draft and rebases nothing - the way on is a deliberate
+  reload;
+- nothing is ever submitted automatically.
+
+The capabilities that the contract cannot carry are **hidden**, not merely
+ignored: bulk decisions, custom creation, duplicate, delete, group
+assignment, triage mutations, packs/export/publishing, and the review notes.
+A hidden control cannot reach the old writers at all.
 
 ---
 
@@ -14,9 +78,10 @@ it is not reachable from the production entry point.
 
 | | |
 |---|---|
-| It IS | a separate page (`local-review.html`) with its own Vite config |
+| It IS | separate pages with their own Vite config |
 | It IS | a local-only API client with **no production fallback** |
 | It IS | a real local reviewer session, obtained from the local auth service |
+| It IS | the panel's own `ReviewPage` and `QuestionEditor` |
 | It is NOT | a replacement for the production review page |
 | It is NOT | in the production navigation |
 | It is NOT | a second browse/review/navigation system |
@@ -172,18 +237,37 @@ npm run test:browser  # the browser acceptance tests, end to end
 
 The unit tests cover the canonical option-list digest (against frozen vectors
 from the backend's own Python and SQL implementations), the PATCH builder's
-three states, the selection rules, the request builder, the local client's
-isolation guarantees, and the editor's backward-compatible extension.
+three states, the selection rules, the frozen request, the local client's
+isolation guarantees, the editor's backward-compatible extension, the
+contract mode's state (the snapshot base, the versions, the loading races,
+the conflict and the exact retry), the production mode's unchanged
+behaviour, the local capability restrictions, and the isolation between the
+production code and the harness.
 
-The browser tests cover: an approved reviewer loading a row; an unapproved
-reviewer and an ordinary user being refused; an edit surviving a reload; the
-three PATCH states on the wire; a changed option list requiring a new bound
-selection; an invalid draft saving with diagnostics and not being approved; an
-unresolved row staying viewable and correctable; an unresolved row being
-rejectable with a reason; two reviewers conflicting with the second one's
-draft preserved; a lost response retried exactly with one history event; an
-unreachable backend being visible with nothing going to production; and the
-production entry point being unchanged.
+There are two browser suites:
+
+* **the contract screen** (`local-review.spec.ts`): an approved reviewer
+  loading a row; an unapproved reviewer and an ordinary user being refused;
+  an edit surviving a reload; the three PATCH states on the wire; a changed
+  option list requiring a new bound selection; an invalid draft saving with
+  diagnostics and not being approved; an unresolved row staying viewable and
+  correctable; an unresolved row being rejectable with a reason; two
+  reviewers conflicting with the second one's draft preserved; a lost
+  response retried exactly with one history event; an unreachable backend
+  being visible with nothing going to production; and the production entry
+  point being unchanged.
+* **the panel's own ReviewPage** (`local-review-page.spec.ts`): the local
+  page loading and selecting the local questions; the editor's base being
+  the snapshot and never the browse row; a save, a reread and an approval;
+  the diagnostics of an unresolved question and its correction; an invalid
+  draft saving with diagnostics and not being approved; two reviewers
+  conflicting with the second one's draft kept and the reload being
+  deliberate; a lost response retried exactly with one history event; no
+  non-loopback request at all; the deferred controls being absent; and the
+  production entry point not selecting the local transport.
+
+The two suites use **separate seeded rows**, so neither can disturb the
+other's state.
 
 ---
 

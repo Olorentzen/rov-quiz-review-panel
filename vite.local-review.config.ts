@@ -10,6 +10,9 @@ import { fileURLToPath } from 'node:url'
  * change because of the harness. The harness builds into its own directory.
  */
 const localReviewHtml = fileURLToPath(new URL('./local-review.html', import.meta.url))
+const localReviewContractHtml = fileURLToPath(
+  new URL('./local-review-contract.html', import.meta.url)
+)
 
 export default defineConfig({
   plugins: [react()],
@@ -17,7 +20,10 @@ export default defineConfig({
     outDir: 'dist-local-review',
     emptyOutDir: true,
     rollupOptions: {
-      input: { 'local-review': localReviewHtml },
+      input: {
+        'local-review': localReviewHtml,
+        'local-review-contract': localReviewContractHtml,
+      },
     },
   },
 })

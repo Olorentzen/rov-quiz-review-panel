@@ -49,6 +49,10 @@ LOCAL_SUPABASE_URL = "http://127.0.0.1:54321"
 #: The rows the harness owns: one per browser scenario, so that no scenario
 #: depends on another one's state. They are seeded per run and deleted again.
 #:
+#: The ``page-`` rows belong to the PANEL's own ReviewPage suite; the others
+#: belong to the contract screen's suite. The two suites share the same
+#: database, so they must not share the same ROWS.
+#:
 #: ``unresolved`` means the row carries an edited option list with NO bound
 #: answer selection, so its content does not resolve.
 HARNESS_QUESTIONS: dict[str, tuple[str, bool]] = {
@@ -61,6 +65,11 @@ HARNESS_QUESTIONS: dict[str, tuple[str, bool]] = {
     "invalid": ("local-harness-invalid", False),
     "conflict": ("local-harness-conflict", False),
     "retry": ("local-harness-retry", False),
+    "pageEdit": ("local-harness-page-edit", False),
+    "pageUnresolved": ("local-harness-page-unresolved", True),
+    "pageInvalid": ("local-harness-page-invalid", False),
+    "pageConflict": ("local-harness-page-conflict", False),
+    "pageRetry": ("local-harness-page-retry", False),
 }
 
 _BASE_COLUMNS = """

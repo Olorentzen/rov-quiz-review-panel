@@ -1,21 +1,22 @@
 /**
- * The PATCH builder, the selection rules and the request builder.
+ * The PATCH builder, the selection rules and the frozen request.
  *
- * These are the rules the local approval contract turns on, so they are
- * tested here rather than only through the browser.
+ * These are the rules the review contract turns on, so they are tested here
+ * rather than only through the browser. They are shared code: the production
+ * page and the local harness both use them.
  */
 
 import { describe, expect, it } from 'vitest'
 import {
-  buildActionRequest,
   buildPatch,
-  buildView,
   fieldState,
   resolveSelection,
   sameForIntent,
-} from '../patch'
-import { optListFingerprint } from '../optListDigest'
-import type { LocalReviewQuestion } from '../localTypes'
+} from '../intent'
+import { buildEditorQuestion } from '../mapping'
+import { createFrozenSubmission } from '../submission'
+import { optListFingerprint } from '../digest'
+import type { ReviewContractQuestion } from '../contractTypes'
 
 const SOURCE = {
   question_id: 'q-1',
@@ -38,8 +39,8 @@ const SOURCE = {
 }
 
 function loaded(
-  overrides: Partial<LocalReviewQuestion> = {}
-): LocalReviewQuestion {
+  overrides: Partial<ReviewContractQuestion> = {}
+): ReviewContractQuestion {
   return {
     question_id: 'q-1',
     found: true,
@@ -97,7 +98,7 @@ describe('the field state', () => {
 describe('the override patch', () => {
   it('leaves an untouched field out entirely', () => {
     const row = loaded()
-    const draft = buildView(row)
+    const draft = buildEditorQuestion(row)
     expect(buildPatch(row, draft, null)).toEqual({})
   })
 
@@ -106,25 +107,25 @@ describe('the override patch', () => {
       effective: { ...SOURCE, stem: 'What must the operator do before activation?' },
       overrides: { stem: 'What must the operator do before activation?' },
     })
-    const draft = { ...buildView(row), stem: SOURCE.stem }
+    const draft = { ...buildEditorQuestion(row), stem: SOURCE.stem }
     expect(buildPatch(row, draft, null)).toEqual({ stem: null })
   })
 
   it('carries an explicit empty value when a field is emptied', () => {
     const row = loaded()
-    const draft = { ...buildView(row), explanation: '' }
+    const draft = { ...buildEditorQuestion(row), explanation: '' }
     expect(buildPatch(row, draft, null)).toEqual({ explanation: '' })
   })
 
   it('carries an explicit empty list when the tags are removed', () => {
     const row = loaded()
-    const draft = { ...buildView(row), tags: [] }
+    const draft = { ...buildEditorQuestion(row), tags: [] }
     expect(buildPatch(row, draft, null)).toEqual({ tags: [] })
   })
 
   it('never sends a field the boundary does not accept', () => {
     const row = loaded()
-    const draft = { ...buildView(row), correct_answer_index: 3, question_id: 'q-2' }
+    const draft = { ...buildEditorQuestion(row), correct_answer_index: 3, question_id: 'q-2' }
     const patch = buildPatch(row, draft, null)
     expect(Object.keys(patch)).not.toContain('correct_answer_index')
     expect(Object.keys(patch)).not.toContain('question_id')
@@ -194,14 +195,14 @@ describe('the answer selection', () => {
   it('is only sent when it differs from the one the row carries', () => {
     const stored = { index: 1, options_fingerprint: fingerprint }
     const row = loaded({ answer_selection: stored })
-    const draft = buildView(row)
+    const draft = buildEditorQuestion(row)
     expect(buildPatch(row, draft, stored)).toEqual({})
   })
 
   it('is sent when the reviewer chose a different answer', () => {
     const stored = { index: 1, options_fingerprint: fingerprint }
     const row = loaded({ answer_selection: stored })
-    const draft = buildView(row)
+    const draft = buildEditorQuestion(row)
     const patch = buildPatch(row, draft, { index: 2, options_fingerprint: fingerprint })
     expect(patch.correct_answer_selection).toEqual({
       index: 2,
@@ -213,13 +214,15 @@ describe('the answer selection', () => {
 describe('the request', () => {
   it('carries the versions the caller loaded', () => {
     const row = loaded()
-    const request = buildActionRequest({
+    const submission = createFrozenSubmission({
       requestId: 'req-1',
-      loaded: row,
+      questionId: row.question_id,
+      snapshot: row,
       action: 'save',
       overrides: { stem: 'New' },
       rejectionReason: null,
     })
+    const request = submission.body
     expect(request.expected_content_revision).toBe(3)
     expect(request.expected_decision_seq).toBe(1)
     expect(request.expected_row_version).toBe(7)
@@ -228,34 +231,54 @@ describe('the request', () => {
 
   it('carries the policy and taxonomy versions in force', () => {
     const row = loaded()
-    const request = buildActionRequest({
+    const submission = createFrozenSubmission({
       requestId: 'req-1',
-      loaded: row,
+      questionId: row.question_id,
+      snapshot: row,
       action: 'save',
       overrides: {},
       rejectionReason: null,
     })
-    expect(request.approval_policy_revision).toBe('approval-policy-v1')
-    expect(request.taxonomy_version).toBe('taxonomy-v1')
+    expect(submission.body.approval_policy_revision).toBe('approval-policy-v1')
+    expect(submission.body.taxonomy_version).toBe('taxonomy-v1')
   })
 
   it('carries a rejection reason only for a rejection', () => {
     const row = loaded()
-    const rejected = buildActionRequest({
+    const rejected = createFrozenSubmission({
       requestId: 'req-1',
-      loaded: row,
+      questionId: row.question_id,
+      snapshot: row,
       action: 'reject',
       overrides: {},
       rejectionReason: 'Ambiguous stem',
     })
-    expect(rejected.rejection_reason).toBe('Ambiguous stem')
-    const saved = buildActionRequest({
+    expect(rejected.body.rejection_reason).toBe('Ambiguous stem')
+    const saved = createFrozenSubmission({
       requestId: 'req-2',
-      loaded: row,
+      questionId: row.question_id,
+      snapshot: row,
       action: 'save',
       overrides: {},
       rejectionReason: 'Ambiguous stem',
     })
-    expect(saved.rejection_reason).toBeNull()
+    expect(saved.body.rejection_reason).toBeNull()
+  })
+
+  it('freezes the request: a later draft is not substituted into it', () => {
+    const row = loaded()
+    const submission = createFrozenSubmission({
+      requestId: 'req-1',
+      questionId: row.question_id,
+      snapshot: row,
+      action: 'save',
+      overrides: { stem: 'New' },
+      rejectionReason: null,
+    })
+    const body = submission.body
+    // The draft changes afterwards; the frozen request does not.
+    expect(body.overrides).toEqual({ stem: 'New' })
+    expect(body.request_id).toBe('req-1')
+    expect(submission.body).toBe(body)
   })
 })

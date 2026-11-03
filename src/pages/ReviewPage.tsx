@@ -22,6 +22,24 @@ import ValidationPanel from '../components/ValidationPanel';
 import NewQuestionModal from '../components/NewQuestionModal';
 import { useToast } from '../components/Toast';
 import { validatePack, computePackStats } from '../utils/validation';
+import ContractReviewPanel from '../review/ContractReviewPanel';
+import { useContractReview } from '../review/useContractReview';
+import type { ReviewCapabilities, ReviewTransport } from '../review/transport';
+
+export interface ReviewPageProps {
+  /**
+   * The transport the page talks to.
+   *
+   * When it is absent the page behaves EXACTLY as it always has: the legacy
+   * API client, the legacy save path, every control available. When it is
+   * given, the page speaks the review contract instead: the editor's base is
+   * a version-bearing snapshot, and the actions carry the caller's versions.
+   *
+   * There is no flag and no environment variable: the local entry point
+   * selects the transport explicitly, and nothing in production does.
+   */
+  transport?: ReviewTransport;
+}
 
 // Combined status dropdown option → API param mapping
 export type CombinedStatus =
@@ -113,7 +131,7 @@ function reviewItemToQuestion(item: QuestionReviewItem): Question {
   };
 }
 
-export default function ReviewPage() {
+export default function ReviewPage({ transport }: ReviewPageProps = {}) {
   const [questions, setQuestions] = useState<QuestionReviewItem[]>([]);
   const [manuals, setManuals] = useState<ReviewManual[]>([]);
   const [learningCategories, setLearningCategories] = useState<LearningCategory[]>([]);
@@ -127,26 +145,41 @@ export default function ReviewPage() {
   const [showNewQuestionModal, setShowNewQuestionModal] = useState(false);
   const toast = useToast();
 
+  // The contract mode. When there is no transport this is inert: the page
+  // runs exactly the legacy path below.
+  const contract = useContractReview(transport);
+  const capabilities: ReviewCapabilities | undefined = transport?.capabilities;
+  /** A capability that is not supported is HIDDEN, not merely ignored. */
+  const can = useCallback(
+    (capability: keyof ReviewCapabilities) =>
+      capabilities ? capabilities[capability] : true,
+    [capabilities]
+  );
+
   const loadManuals = useCallback(async () => {
     try {
-      const list = await listReviewManuals();
+      const list = transport
+        ? await transport.listManuals()
+        : await listReviewManuals();
       setManuals(list);
     } catch (e) { /* ignore */ }
-  }, []);
+  }, [transport]);
 
   const loadCategories = useCallback(async () => {
     try {
-      const cats = await listCategories();
+      const cats = transport
+        ? await transport.listCategories()
+        : await listCategories();
       setLearningCategories(cats);
     } catch (e) { /* ignore */ }
-  }, []);
+  }, [transport]);
 
   const loadGroups = useCallback(async () => {
     try {
-      const gs = await listGroups();
+      const gs = transport ? await transport.listGroups() : await listGroups();
       setGroups(gs);
     } catch (e) { /* ignore */ }
-  }, []);
+  }, [transport]);
 
   const loadQuestions = useCallback(async () => {
     setIsLoading(true);
@@ -157,14 +190,16 @@ export default function ReviewPage() {
       if (filters.reviewStatus) params.reviewStatus = filters.reviewStatus as QuestionReviewStatus;
       if (filters.triageStatus && filters.triageStatus !== 'all') params.triageStatus = filters.triageStatus;
       if (filters.groupCategory) params.groupId = filters.groupCategory;
-      const list = await listQuestions(params);
+      const list = transport
+        ? await transport.listQuestions(params)
+        : await listQuestions(params);
       setQuestions(list);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Failed to load questions');
     } finally {
       setIsLoading(false);
     }
-  }, [selectedManualId, filters.reviewStatus, filters.triageStatus, filters.groupCategory]);
+  }, [transport, selectedManualId, filters.reviewStatus, filters.triageStatus, filters.groupCategory]);
 
   // Derived combined status from current filter state
   const getCombinedStatus = (): CombinedStatus => {
@@ -340,7 +375,34 @@ export default function ReviewPage() {
     }
   }, [questions, toast]);
 
+  const handleSelectQuestion = useCallback(
+    (id: string) => {
+      setSelectedQuestionId(id);
+      if (transport) {
+        // The editor's base is the SNAPSHOT, so it is loaded before the
+        // editor can act on it.
+        void contract.select(id);
+      }
+    },
+    [transport, contract]
+  );
+
+  /** The editor's question: the snapshot's draft, or the legacy list row. */
+  const editorQuestion = transport ? contract.draft : selectedQuestion;
+
+  const editorOnUpdate = useCallback(
+    (updated: Question, changedField?: keyof Question) => {
+      if (transport) {
+        contract.update(updated, changedField);
+        return;
+      }
+      void handleUpdateQuestion(updated);
+    },
+    [transport, contract, handleUpdateQuestion]
+  );
+
   const handleBulkSetReviewStatus = useCallback(async (status: ReviewStatus) => {
+    if (!can('bulk')) return;
     const triageStatus: TriageStatus =
       status === 'approved' ? 'approved'
       : status === 'rejected' ? 'rejected'
@@ -378,9 +440,10 @@ export default function ReviewPage() {
       );
     }
     setSelectedQuestionIds(new Set());
-  }, [questions2, selectedQuestionIds, questions, toast]);
+  }, [questions2, selectedQuestionIds, questions, toast, can]);
 
   const handleBulkReject = useCallback(async (reason: string) => {
+    if (!can('bulk')) return;
     const toUpdate = questions2.filter(q => selectedQuestionIds.has(q.question_id));
     const succeeded: QuestionReviewItem[] = [];
     const failed: Array<{ questionId: string; error: string }> = [];
@@ -418,9 +481,10 @@ export default function ReviewPage() {
       );
     }
     setSelectedQuestionIds(new Set());
-  }, [questions2, selectedQuestionIds, questions, toast]);
+  }, [questions2, selectedQuestionIds, questions, toast, can]);
 
   const handleBulkDelete = useCallback(async () => {
+    if (!can('bulk')) return;
     const toDelete = questions2.filter(q => selectedQuestionIds.has(q.question_id));
     if (!confirm(`Delete ${toDelete.length} question${toDelete.length === 1 ? '' : 's'}?`)) return;
     const failed: Array<{ questionId: string; error: string }> = [];
@@ -454,7 +518,7 @@ export default function ReviewPage() {
       toast.error(`Failed to delete ${failed.length} question${failed.length === 1 ? '' : 's'}: ${failed[0].error}`);
       setSelectedQuestionIds(new Set());
     }
-  }, [questions2, selectedQuestionIds, questions, toast]);
+  }, [questions2, selectedQuestionIds, questions, toast, can]);
 
   const handleToggleSelect = useCallback((questionId: string) => {
     setSelectedQuestionIds(prev => {
@@ -532,9 +596,11 @@ export default function ReviewPage() {
               <option key={g.id} value={g.id}>{g.label}</option>
             ))}
           </select>
-          <button className="btn btn-secondary" style={{ flexShrink: 0 }} onClick={() => setShowNewQuestionModal(true)}>
-            + New Question
-          </button>
+          {can('create') && (
+            <button className="btn btn-secondary" style={{ flexShrink: 0 }} onClick={() => setShowNewQuestionModal(true)} data-testid="new-question-button">
+              + New Question
+            </button>
+          )}
         </div>
         <div className="review-count">
           {isLoading ? 'Loading...' : `${filteredQuestions.length} / ${questions2.length} questions`}
@@ -556,7 +622,7 @@ export default function ReviewPage() {
             questions={filteredQuestions}
             selectedId={selectedQuestionId}
             selectedIds={selectedQuestionIds}
-            onSelect={setSelectedQuestionId}
+            onSelect={handleSelectQuestion}
             onToggleSelect={handleToggleSelect}
             onSelectAll={handleSelectAll}
             onBulkSetReviewStatus={handleBulkSetReviewStatus}
@@ -570,16 +636,24 @@ export default function ReviewPage() {
             onClearSelection={handleClearSelection}
             allQuestions={questions2}
             learningCategories={getLearningCategories()}
+            showBulkActions={can('bulk')}
           />
         </aside>
 
         <section className="right-pane">
           <div className="review-body">
+            {transport && (
+              <ContractReviewPanel
+                state={contract}
+                onSave={() => void contract.act('save')}
+              />
+            )}
             <QuestionEditor
-              question={selectedQuestion}
+              question={editorQuestion}
               groups={groups}
-              onUpdate={handleUpdateQuestion}
+              onUpdate={editorOnUpdate}
               onDuplicate={async (q) => {
+                if (!can('duplicate')) return;
                 const reviewItem = questions.find(rq => rq.questionId === q.question_id);
                 if (!reviewItem) return;
                 try {
@@ -589,6 +663,7 @@ export default function ReviewPage() {
                 } catch (err) { /* ignore */ }
               }}
               onDelete={async (questionId) => {
+                if (!can('delete')) return;
                 const reviewItem = questions.find(rq => rq.questionId === questionId);
                 if (!reviewItem) return;
                 if (!confirm('Delete this question?')) return;
@@ -599,6 +674,10 @@ export default function ReviewPage() {
                 } catch (err) { /* ignore */ }
               }}
               learningCategories={getLearningCategories()}
+              showDuplicate={can('duplicate')}
+              showDelete={can('delete')}
+              showGroupSelect={can('groupAssignment')}
+              showReviewNotes={can('notes')}
             />
             <ValidationPanel
               errors={validationErrors}
@@ -610,12 +689,13 @@ export default function ReviewPage() {
         </section>
       </div>
 
-      {showNewQuestionModal && (
+      {showNewQuestionModal && can('create') && (
         <NewQuestionModal
           learningCategories={getLearningCategories()}
           groups={groups}
           onClose={() => setShowNewQuestionModal(false)}
           onCreated={async (questionId: string) => {
+            if (!can('create')) return;
             setShowNewQuestionModal(false);
             await loadQuestions();
             setSelectedQuestionId(questionId);

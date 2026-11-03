@@ -237,6 +237,14 @@ interface QuestionListProps {
   onClearSelection: () => void;
   allQuestions: Question[];
   learningCategories: unknown[];
+  /**
+   * Whether the bulk action bar is shown. Defaults to true, so the
+   * production review page is unchanged.
+   *
+   * A caller whose contract has no bulk action hides it: a hidden control
+   * cannot call anything.
+   */
+  showBulkActions?: boolean;
 }
 
 export default function QuestionList({
@@ -257,6 +265,7 @@ export default function QuestionList({
   onClearSelection,
   allQuestions,
   learningCategories,
+  showBulkActions = true,
 }: QuestionListProps) {
   const allSelected = questions.length > 0 && selectedIds.size === questions.length;
 
@@ -273,20 +282,22 @@ export default function QuestionList({
         </label>
       </div>
 
-      <BulkActionBar
-        selectedCount={selectedIds.size}
-        onSetStatus={onBulkSetReviewStatus}
-        onReject={onBulkReject}
-        onDelete={onBulkDelete}
-        onSetDifficulty={onBulkSetDifficulty}
-        onAddTag={onBulkAddTag}
-        onRemoveTag={onBulkRemoveTag}
-        onAddCategory={onBulkAddCategory}
-        onRemoveCategory={onBulkRemoveCategory}
-        onClearSelection={onClearSelection}
-        allQuestions={allQuestions}
-        learningCategories={learningCategories}
-      />
+      {showBulkActions && (
+        <BulkActionBar
+          selectedCount={selectedIds.size}
+          onSetStatus={onBulkSetReviewStatus}
+          onReject={onBulkReject}
+          onDelete={onBulkDelete}
+          onSetDifficulty={onBulkSetDifficulty}
+          onAddTag={onBulkAddTag}
+          onRemoveTag={onBulkRemoveTag}
+          onAddCategory={onBulkAddCategory}
+          onRemoveCategory={onBulkRemoveCategory}
+          onClearSelection={onClearSelection}
+          allQuestions={allQuestions}
+          learningCategories={learningCategories}
+        />
+      )}
 
       <div className="question-list-items">
         {questions.length === 0 ? (

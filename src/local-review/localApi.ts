@@ -17,11 +17,12 @@ import {
   LOCAL_API_PORTS,
 } from './localGuard';
 import type {
-  LocalReviewActionRequest,
-  LocalReviewActionResult,
-  LocalReviewQuestion,
-  LocalReviewRefusal,
-} from './localTypes';
+  ReviewActionRequest,
+  ReviewActionResponse,
+  ReviewContractQuestion,
+  ReviewRefusal,
+} from '../review/contractTypes';
+import { ReviewRefusalError } from '../review/submission';
 
 /** The local session's token lives under its OWN key: the production
  * session in localStorage is never read and never written. */
@@ -84,18 +85,16 @@ function authHeaders(): Record<string, string> {
   return { Authorization: `Bearer ${token}` };
 }
 
-/** A refusal the application reports, with its reason and its field path. */
-export class LocalRefusal extends Error {
-  readonly refusal: LocalReviewRefusal;
+/**
+ * A refusal the application reports, with its reason and its field path.
+ *
+ * The class itself lives with the shared contract code; this name is kept
+ * so the harness's existing callers and tests keep working.
+ */
+export const LocalRefusal = ReviewRefusalError;
+export type LocalRefusal = ReviewRefusalError;
 
-  constructor(refusal: LocalReviewRefusal) {
-    super(refusal.reason || `HTTP ${refusal.status}`);
-    this.name = 'LocalRefusal';
-    this.refusal = refusal;
-  }
-}
-
-async function toRefusal(response: Response): Promise<LocalReviewRefusal> {
+async function toRefusal(response: Response): Promise<ReviewRefusal> {
   let payload: unknown = null;
   try {
     payload = await response.json();
@@ -131,8 +130,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 /** The version-bearing staff read. */
 export async function readReviewQuestion(
   questionId: string
-): Promise<LocalReviewQuestion> {
-  return request<LocalReviewQuestion>(
+): Promise<ReviewContractQuestion> {
+  return request<ReviewContractQuestion>(
     `/local-review/questions/${encodeURIComponent(questionId)}`
   );
 }
@@ -140,9 +139,9 @@ export async function readReviewQuestion(
 /** An explicit review action, with the caller's versions and request id. */
 export async function applyReviewAction(
   questionId: string,
-  body: LocalReviewActionRequest
-): Promise<LocalReviewActionResult> {
-  return request<LocalReviewActionResult>(
+  body: ReviewActionRequest
+): Promise<ReviewActionResponse> {
+  return request<ReviewActionResponse>(
     `/local-review/questions/${encodeURIComponent(questionId)}/actions`,
     { method: 'POST', body: JSON.stringify(body) }
   );

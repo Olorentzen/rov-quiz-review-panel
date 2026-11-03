@@ -22,45 +22,26 @@ import {
   LocalRefusal,
   readReviewQuestion,
 } from './localApi';
-import { signInLocal, signOutLocal } from './localAuth';
+import { signOutLocal } from './localAuth';
+import LocalSignIn from './LocalSignIn';
+import { buildPatch, resolveSelection } from '../review/intent';
+import { buildEditorQuestion, viewContent } from '../review/mapping';
+import { optListFingerprint } from '../review/digest';
 import {
-  buildActionRequest,
-  buildPatch,
-  buildView,
-  resolveSelection,
-  viewContent,
-} from './patch';
-import { optListFingerprint } from './optListDigest';
+  classifyFailure,
+  createFrozenSubmission,
+  type FrozenSubmission,
+} from '../review/submission';
 import type {
   AnswerSelection,
-  LocalReviewActionRequest,
-  LocalReviewQuestion,
-  LocalReviewRefusal,
-} from './localTypes';
-
-interface FrozenSubmission {
-  requestId: string;
-  /** The row this submission is for. It is frozen with the request. */
-  questionId: string;
-  body: LocalReviewActionRequest;
-  action: 'save' | 'approve' | 'reject';
-}
-
-/** A request id the client generates. One id per submission. */
-function newRequestId(): string {
-  const uuid = globalThis.crypto?.randomUUID?.();
-  if (uuid) return uuid;
-  // A fallback that is still a fresh id, for a browser without
-  // crypto.randomUUID. It is only ever a request id.
-  return `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-}
+  ReviewContractQuestion,
+  ReviewRefusal,
+} from '../review/contractTypes';
 
 export default function LocalReviewScreen() {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [signedIn, setSignedIn] = useState<boolean>(() => !!getLocalToken());
   const [questionId, setQuestionId] = useState('');
-  const [loaded, setLoaded] = useState<LocalReviewQuestion | null>(null);
+  const [loaded, setLoaded] = useState<ReviewContractQuestion | null>(null);
   const [draft, setDraft] = useState<Question | null>(null);
   const [explicitSelection, setExplicitSelection] = useState<AnswerSelection | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
@@ -69,7 +50,7 @@ export default function LocalReviewScreen() {
   const [backendUp, setBackendUp] = useState<boolean | null>(null);
   const [destinationProblem, setDestinationProblem] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [refusal, setRefusal] = useState<LocalReviewRefusal | null>(null);
+  const [refusal, setRefusal] = useState<ReviewRefusal | null>(null);
   const [frozen, setFrozen] = useState<FrozenSubmission | null>(null);
   const [conflict, setConflict] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -96,7 +77,7 @@ export default function LocalReviewScreen() {
     try {
       const result = await readReviewQuestion(id);
       setLoaded(result);
-      const view = buildView(result) as unknown as Question;
+      const view = buildEditorQuestion(result);
       setDraft(view);
       setExplicitSelection(null);
     } catch (err) {
@@ -165,30 +146,29 @@ export default function LocalReviewScreen() {
             `The row is now ${result.review_status ?? 'unknown'}.`
         );
       } catch (err) {
-        if (err instanceof LocalRefusal) {
-          setRefusal(err.refusal);
-          if (err.refusal.status === 409) {
-            // A conflict: the draft is preserved, and nothing is rebased.
-            // The request is void - its versions are stale - so the way on
-            // is a deliberate reload.
-            setConflict(true);
-            setFrozen(null);
-            setError(
-              'This question changed since it was loaded. Your draft is kept. ' +
-                'Reload it and review it before acting again.'
-            );
-          } else {
-            setError(
-              `The local backend refused the action: ${err.refusal.reason}`
-            );
-          }
+        const failure = classifyFailure(err);
+        if (failure.kind === 'conflict') {
+          setRefusal(failure.refusal);
+          // A conflict: the draft is preserved, and nothing is rebased.
+          // The request is void - its versions are stale - so the way on
+          // is a deliberate reload.
+          setConflict(true);
+          setFrozen(null);
+          setError(
+            'This question changed since it was loaded. Your draft is kept. ' +
+              'Reload it and review it before acting again.'
+          );
+        } else if (failure.kind === 'refused') {
+          setRefusal(failure.refusal);
+          setError(
+            `The local backend refused the action: ${failure.refusal.reason}`
+          );
         } else {
           // The outcome is UNKNOWN: the request may or may not have been
           // committed. The request stays frozen so that it can be retried
           // EXACTLY - the same id, the same versions, the same payload.
           setError(
-            `The request could not be completed: ` +
-              `${String((err as Error).message ?? err)}. ` +
+            `The request could not be completed: ${failure.message}. ` +
               'The request is kept exactly as it was; retry it to find out ' +
               'whether it was applied.'
           );
@@ -215,25 +195,18 @@ export default function LocalReviewScreen() {
         );
         return;
       }
-      const requestId = newRequestId();
       const patch = buildPatch(
         loaded,
         draft as unknown as Record<string, unknown>,
         selection.selection
       );
-      const body = buildActionRequest({
-        requestId,
-        loaded,
+      const submission = createFrozenSubmission({
+        questionId: loaded.question_id,
         action,
         overrides: patch,
         rejectionReason: action === 'reject' ? reason : null,
+        snapshot: loaded,
       });
-      const submission: FrozenSubmission = {
-        requestId,
-        questionId: loaded.question_id,
-        body,
-        action,
-      };
       setFrozen(submission);
       await submit(submission);
     },
@@ -246,69 +219,10 @@ export default function LocalReviewScreen() {
     await submit(frozen);
   }, [frozen, submit]);
 
-  const onSignIn = useCallback(async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await signInLocal(email.trim(), password);
-      setSignedIn(true);
-    } catch (err) {
-      setError(
-        `The local sign-in failed: ${String((err as Error).message ?? err)}`
-      );
-    } finally {
-      setBusy(false);
-    }
-  }, [email, password]);
+
 
   if (!signedIn) {
-    return (
-      <div className="editor" data-testid="local-signin">
-        <div className="editor-header">
-          <div className="editor-title">Local review harness - sign in</div>
-        </div>
-        <div style={{ padding: '12px' }}>
-          <p style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-            This harness signs in against the DISPOSABLE local stack. It does not
-            use the production Supabase project, and it does not touch the
-            production review data.
-          </p>
-          <input
-            className="form-input"
-            data-testid="local-signin-email"
-            placeholder="local reviewer email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            style={{ display: 'block', marginBottom: '6px' }}
-          />
-          <input
-            className="form-input"
-            data-testid="local-signin-password"
-            type="password"
-            placeholder="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            style={{ display: 'block', marginBottom: '6px' }}
-          />
-          <button
-            className="btn btn-approved"
-            data-testid="local-signin-submit"
-            onClick={onSignIn}
-            disabled={busy}
-          >
-            Sign in to the local stack
-          </button>
-          {error && (
-            <div
-              style={{ color: 'var(--error)', fontSize: '12px', marginTop: '8px' }}
-              data-testid="local-signin-error"
-            >
-              {error}
-            </div>
-          )}
-        </div>
-      </div>
-    );
+    return <LocalSignIn onSignedIn={() => setSignedIn(true)} />;
   }
 
   const backendDown = backendUp === false;

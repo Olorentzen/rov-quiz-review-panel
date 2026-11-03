@@ -1,5 +1,5 @@
 /**
- * The override PATCH: how the panel expresses what the reviewer changed.
+ * The reviewer's INTENT, and the bound answer selection.
  *
  * Three states, and they are NOT interchangeable:
  *
@@ -18,10 +18,10 @@ import {
   OVERRIDABLE_FIELDS,
   SELECTION_FIELD,
   type AnswerSelection,
-  type LocalReviewActionRequest,
-  type LocalReviewQuestion,
   type OverridePatch,
-} from './localTypes';
+  type ReviewContractQuestion,
+} from './contractTypes';
+import { sourceContent, viewContent } from './mapping';
 
 export function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -35,7 +35,10 @@ export function sameValue(a: unknown, b: unknown): boolean {
       ka.length === kb.length &&
       ka.every((key, i) => key === kb[i]) &&
       ka.every((key) =>
-        sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])
+        sameValue(
+          (a as Record<string, unknown>)[key],
+          (b as Record<string, unknown>)[key]
+        )
       )
     );
   }
@@ -91,92 +94,29 @@ export function fieldState(
  *
  * The answer selection is NOT included: it is bound to a specific option
  * list, so it is managed separately (see `resolveSelection`).
+ *
+ * The inputs are the panel's own objects (a Question, or a plain record),
+ * so they are accepted as `object` and read field by field.
  */
 export function buildOverridePatch(
-  loaded: Record<string, unknown>,
-  source: Record<string, unknown>,
-  draft: Record<string, unknown>
+  loaded: object,
+  source: object,
+  draft: object
 ): OverridePatch {
+  const loadedFields = loaded as Record<string, unknown>;
+  const sourceFields = source as Record<string, unknown>;
+  const draftFields = draft as Record<string, unknown>;
   const patch: OverridePatch = {};
   for (const field of OVERRIDABLE_FIELDS) {
-    const state = fieldState(loaded[field], source[field], draft[field]);
+    const state = fieldState(
+      loadedFields[field],
+      sourceFields[field],
+      draftFields[field]
+    );
     if (state === 'untouched') continue;
-    patch[field] = state === 'cleared' ? null : draft[field];
+    patch[field] = state === 'cleared' ? null : draftFields[field];
   }
   return patch;
-}
-
-/**
- * The canonical text of a rank.
- *
- * The boundary's rule: a number becomes its canonical decimal text, and a
- * slug such as "pilot_1" is preserved unchanged. The panel compares the
- * draft with the source it was shown, and the source may carry a NUMBER
- * where the editor shows TEXT - so both sides are normalised before they
- * are compared, or an untouched rank would look like a change.
- */
-export function normalizeRank(value: unknown): string | null {
-  if (value == null) return null;
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? String(value) : String(value);
-  }
-  return String(value);
-}
-
-function withNormalisedRank(
-  content: Record<string, unknown>
-): Record<string, unknown> {
-  if (!('min_rank' in content)) return content;
-  return { ...content, min_rank: normalizeRank(content.min_rank) };
-}
-
-/** The content the reviewer is looking at: the effective content, or - when
- * the content does not resolve - the source with the overrides applied. */
-export function viewContent(loaded: LocalReviewQuestion): Record<string, unknown> {
-  const source = (loaded.source ?? {}) as Record<string, unknown>;
-  const overrides = (loaded.overrides ?? {}) as Record<string, unknown>;
-  const effective = loaded.effective as Record<string, unknown> | null;
-  if (effective) return withNormalisedRank(effective);
-  return withNormalisedRank({ ...source, ...overrides });
-}
-
-/** The pipeline's source content. */
-export function sourceContent(loaded: LocalReviewQuestion): Record<string, unknown> {
-  return withNormalisedRank((loaded.source ?? {}) as Record<string, unknown>);
-}
-
-/**
- * The content the reviewer is looking at.
- *
- * It is the effective content, or - when the content does not resolve - the
- * source with the overrides applied. The defaults are the EDITOR's defaults:
- * an empty box for a field the source has no value for. The patch builder
- * compares against THIS, so a field the reviewer never touched is never
- * mistaken for a change.
- */
-export function buildView(loaded: LocalReviewQuestion): Record<string, unknown> {
-  const merged = viewContent(loaded);
-  const selection = loaded.answer_selection;
-  const options = Array.isArray(merged.options) ? (merged.options as string[]) : [];
-  const index =
-    selection?.index ??
-    (typeof merged.correct_answer_index === 'number'
-      ? merged.correct_answer_index
-      : 0);
-  return {
-    ...merged,
-    question_id: loaded.question_id,
-    stem: (merged.stem as string) ?? '',
-    options,
-    explanation: (merged.explanation as string) ?? '',
-    correct_answer_index: index,
-    difficulty: (merged.difficulty as string) ?? 'medium',
-    min_rank: (merged.min_rank as string) ?? 'pilot_2',
-    subsystem_category: (merged.subsystem_category as string) ?? '',
-    subsystem_label: (merged.subsystem_label as string) ?? '',
-    learning_categories: (merged.learning_categories as string[]) ?? [],
-    tags: (merged.tags as string[]) ?? [],
-  };
 }
 
 export function sameSelection(
@@ -271,12 +211,12 @@ export function resolveSelection(inputs: SelectionInputs): SelectionResolution {
  * nothing, and it would hide the fact that nothing was decided.
  */
 export function buildPatch(
-  loaded: LocalReviewQuestion,
-  draft: Record<string, unknown>,
+  loaded: ReviewContractQuestion,
+  draft: object,
   selection: AnswerSelection | null
 ): OverridePatch {
   const patch = buildOverridePatch(
-    buildView(loaded),
+    viewContent(loaded),
     sourceContent(loaded),
     draft
   );
@@ -284,34 +224,4 @@ export function buildPatch(
     patch[SELECTION_FIELD] = selection;
   }
   return patch;
-}
-
-export interface RequestInputs {
-  /** the client-generated request id: one id per submission */
-  requestId: string;
-  loaded: LocalReviewQuestion;
-  action: 'save' | 'approve' | 'reject';
-  overrides: OverridePatch;
-  rejectionReason: string | null;
-}
-
-/**
- * The request, built from the versions the caller LOADED.
- *
- * The versions are never refreshed and the request id is never regenerated:
- * a retry is the SAME request, so the database can recognise it.
- */
-export function buildActionRequest(inputs: RequestInputs): LocalReviewActionRequest {
-  const { requestId, loaded, action, overrides, rejectionReason } = inputs;
-  return {
-    request_id: requestId,
-    expected_content_revision: loaded.content_revision,
-    expected_decision_seq: loaded.decision_seq,
-    expected_row_version: loaded.row_version,
-    action,
-    overrides,
-    rejection_reason: action === 'reject' ? rejectionReason : null,
-    approval_policy_revision: loaded.policy.approval_policy_revision,
-    taxonomy_version: loaded.policy.taxonomy_version,
-  };
 }

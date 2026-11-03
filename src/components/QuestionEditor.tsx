@@ -72,6 +72,15 @@ interface QuestionEditorProps {
    * Such a caller hides it.
    */
   showReviewNotes?: boolean;
+  /**
+   * Whether the Group assignment control is shown. Defaults to true, so the
+   * production review page is unchanged.
+   *
+   * A group assignment is NOT part of the review contract's override set, so
+   * a caller that speaks that contract hides this control rather than
+   * offering a change the contract cannot carry.
+   */
+  showGroupSelect?: boolean;
 }
 
 export default function QuestionEditor({
@@ -85,6 +94,7 @@ export default function QuestionEditor({
   showDelete = true,
   showDecisionButtons = true,
   showReviewNotes = true,
+  showGroupSelect = true,
 }: QuestionEditorProps) {
   const [localQuestion, setLocalQuestion] = useState<Question | null>(null);
   const [tagInput, setTagInput] = useState('');
@@ -417,28 +427,30 @@ export default function QuestionEditor({
         <details className="advanced-section" open>
           <summary className="advanced-summary">Source &amp; classification</summary>
 
-          <div className="form-group">
-            <label className="form-label">Group</label>
-            <select
-              className="form-select"
-              style={{
-                padding: '8px 12px',
-                background: 'var(--bg-tertiary)',
-                border: '1px solid var(--border)',
-                borderRadius: '4px',
-                color: 'var(--text-primary)',
-                fontSize: '14px',
-                width: '100%',
-              }}
-              value={localQuestion.groupId || ''}
-              onChange={e => handleField('groupId', e.target.value || null)}
-            >
-              <option value="">— none —</option>
-              {groups.map(g => (
-                <option key={g.id} value={g.id}>{g.label}</option>
-              ))}
-            </select>
-          </div>
+          {showGroupSelect && (
+            <div className="form-group">
+              <label className="form-label">Group</label>
+              <select
+                className="form-select"
+                style={{
+                  padding: '8px 12px',
+                  background: 'var(--bg-tertiary)',
+                  border: '1px solid var(--border)',
+                  borderRadius: '4px',
+                  color: 'var(--text-primary)',
+                  fontSize: '14px',
+                  width: '100%',
+                }}
+                value={localQuestion.groupId || ''}
+                onChange={e => handleField('groupId', e.target.value || null)}
+              >
+                <option value="">— none —</option>
+                {groups.map(g => (
+                  <option key={g.id} value={g.id}>{g.label}</option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="form-row">
             <div className="form-group">

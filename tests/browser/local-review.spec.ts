@@ -71,7 +71,7 @@ function historyCount(questionId: string): number {
 
 async function signIn(page: Page, who: 'reviewer' | 'unapproved' | 'ordinary') {
   const user = manifest.users[who]
-  await page.goto('/local-review.html')
+  await page.goto('/local-review-contract.html')
   await page.getByTestId('local-signin-email').fill(user.email)
   await page.getByTestId('local-signin-password').fill(user.password)
   await page.getByTestId('local-signin-submit').click()
@@ -389,8 +389,8 @@ test.describe('the local review harness', () => {
 
     // The harness is a SEPARATE entry point, and it asks for its own local
     // session rather than the production one.
-    await page.goto('/local-review.html')
-    await expect(page).toHaveTitle('ROV Quiz Review Panel - LOCAL HARNESS (isolated)')
+    await page.goto('/local-review-contract.html')
+    await expect(page).toHaveTitle('ROV Quiz Review Panel - LOCAL CONTRACT (isolated)')
     await expect(page.getByTestId('local-signin')).toHaveCount(1)
     await expect(page.getByTestId('local-review')).toHaveCount(0)
   })

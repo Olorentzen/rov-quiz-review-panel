@@ -1,11 +1,13 @@
 /**
- * The local review application's contract types.
+ * The review contract's types.
  *
- * These describe the ISOLATED local approval application - the rehearsal's
- * contract. They are deliberately separate from `src/types/pack.ts`, which
- * describes the PRODUCTION review row: the two shapes are different, and
- * conflating them would hide exactly the differences this harness exists to
- * show.
+ * These describe the EXPLICIT, VERSION-BEARING review contract: the shape a
+ * question is read in, the shape a review action is submitted in, and the
+ * shape of a structured refusal.
+ *
+ * They are shared: the production page and the local harness both speak
+ * them. They are NOT local-specific - nothing here knows about the
+ * disposable stack.
  */
 
 /**
@@ -76,8 +78,8 @@ export interface EffectiveContent {
   source_answer_mismatch?: boolean;
 }
 
-/** What the staff read returns. */
-export interface LocalReviewQuestion {
+/** What the staff read returns: one consistent, version-bearing snapshot. */
+export interface ReviewContractQuestion {
   question_id: string;
   found: boolean;
   /** null when the content does not resolve. */
@@ -113,7 +115,7 @@ export interface LocalReviewQuestion {
 }
 
 /** The request the panel submits. Every version is the caller's. */
-export interface LocalReviewActionRequest {
+export interface ReviewActionRequest {
   request_id: string;
   expected_content_revision: number;
   expected_decision_seq: number;
@@ -126,7 +128,7 @@ export interface LocalReviewActionRequest {
 }
 
 /** The operation's result. */
-export interface LocalReviewActionResult {
+export interface ReviewActionResponse {
   status?: string;
   question_id?: string;
   action?: string;
@@ -142,7 +144,7 @@ export interface LocalReviewActionResult {
 }
 
 /** A structured refusal, as the application reports it. */
-export interface LocalReviewRefusal {
+export interface ReviewRefusal {
   status: number;
   reason: string;
   path?: string;

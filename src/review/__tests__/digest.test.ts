@@ -16,7 +16,7 @@ import {
   LoneCarriageReturnError,
   normalizeOptionText,
   optListFingerprint,
-} from '../optListDigest'
+} from '../digest'
 import { sha256Hex, utf8Bytes } from '../sha256'
 
 interface VectorCase {
