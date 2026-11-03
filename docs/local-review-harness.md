@@ -10,16 +10,77 @@ panel repository, it reuses that panel's own `ReviewPage` and
 
 ---
 
-## The two local pages
+## The API side: what it is, and what it is not
+
+The production-shaped routes live in the backend, in
+`src/pdf_ingestion/api/routes/review_contract.py`:
+
+| Route | What it does |
+|---|---|
+| `GET /api/review/questions/{question_id}/snapshot` | one consistent, version-bearing snapshot: the effective content, the source, the diagnostics, the three versions, the approval-match state, the policy versions |
+| `POST /api/review/questions/{question_id}/actions` | an explicit action (save / approve / reject) carrying the caller's expected versions, the override patch, the request id and the policy versions |
+
+They are **NOT registered** in the production router. The local harness mounts
+them against the disposable stack, bound to the rehearsal's RPCs, and they use
+the production authentication path: the published JWKS, the issuer and
+audience checks, and the authoritative profile lookup (the role **and** the
+approved flag).
+
+### The configuration the production wiring will need
+
+| Name | What it is |
+|---|---|
+| `PDF_INGEST_SUPABASE_URL` | the project URL. It fixes the expected issuer and where the project's JWKS lives. |
+| `PDF_INGEST_SUPABASE_ANON_KEY` | the project's **anon key** - a PUBLISHABLE key, not a secret. The hosted gateway checks the `apikey` header against the project's keys, and a caller's own JWT is not one of them. |
+| `PDF_INGEST_SUPABASE_SERVICE_ROLE_KEY` | already required, for the authoritative profile lookup. |
+| `PDF_INGEST_SUPABASE_JWT_SECRET` | the legacy shared secret, for tokens that have not expired yet. |
+
+### What is NOT proven yet
+
+* **Production authentication is not proven.** The verification code is the
+  existing one and it is exercised locally against the disposable stack's
+  published JWKS; it has not been exercised against the production project.
+* The deployed `profiles` table and its policies are still unknown: the
+  read-only metadata inventory is the evidence that is missing.
+* Whether the hosted project still issues legacy HS256 tokens is an
+  operational check, not a repository check.
+* The Storage policies are marked **[UNVERIFIED CAPABILITY]** in the backend's
+  own design and must be checked on staging.
+
+### The three local pages
 
 | Page | What it is |
 |---|---|
 | `/local-review.html` | **The panel's own `ReviewPage`**, mounted with the local contract transport. This is the point of the harness: the production page, exercised against the local contract. |
 | `/local-review-contract.html` | The contract screen: one question, one action at a time, with the versions, the diagnostics and the retry state in sight. |
+| `/local-review-api.html` | **The panel's own `ReviewPage`**, mounted with the **production transport**, pointed at the local stack. The snapshot and the action go over the production-shaped routes; the browse lists stay synthetic. |
 
-Neither page is in the production build: they have their own Vite config
+None of them is in the production build: they have their own Vite config
 (`vite.local-review.config.ts`), their own build output (`dist-local-review/`)
 and their own HTML entry points.
+
+## The production transport
+
+`src/review/productionTransport.ts` speaks the production-shaped contract:
+
+```
+GET  {base}/review/questions/{question_id}/snapshot
+POST {base}/review/questions/{question_id}/actions
+```
+
+plus the browse and supporting reads that already exist. The base URL and the
+token are **parameters**, which is what lets the same transport be driven
+against the disposable local stack in a test.
+
+**It is not wired into the normal application entry point.** Nothing in the
+production app constructs it, the normal `ReviewPage` default remains the
+legacy path, and there is no flag and no environment-based selection. The
+production transport's own unit test and the local page are what exercise it.
+
+On the API side, the matching routes live in
+`src/pdf_ingestion/api/routes/review_contract.py` in the backend, and they
+are **not registered** in the production router either: they are mounted
+locally, against the disposable stack.
 
 ---
 
@@ -244,7 +305,7 @@ the conflict and the exact retry), the production mode's unchanged
 behaviour, the local capability restrictions, and the isolation between the
 production code and the harness.
 
-There are two browser suites:
+There are three browser suites:
 
 * **the contract screen** (`local-review.spec.ts`): an approved reviewer
   loading a row; an unapproved reviewer and an ordinary user being refused;
@@ -265,9 +326,14 @@ There are two browser suites:
   deliberate; a lost response retried exactly with one history event; no
   non-loopback request at all; the deferred controls being absent; and the
   production entry point not selecting the local transport.
+* **the panel's own ReviewPage through the production-shaped API**
+  (`local-review-api.spec.ts`): the snapshot coming from the production
+  route; a save, a reread and an approval; a stale-version conflict that
+  keeps the draft and needs a deliberate reload; a lost response retried
+  exactly with one history event; no non-loopback request; and the normal
+  production entry not selecting the production transport.
 
-The two suites use **separate seeded rows**, so neither can disturb the
-other's state.
+The suites use **separate seeded rows**, so none can disturb another's state.
 
 ---
 
@@ -327,10 +393,15 @@ The backend side of this harness is committed in the PDFingestion checkout:
 | Repository | Commit |
 |---|---|
 | `PDFingestion` | `fea1b7d8eacb866f9c1e2ad927d4283c2cceebcb` - *feat(approval): support the local browser review harness* |
+| `PDFingestion` | `2af89f0ce2f93f497d360dfc0b2aac7cf511fb34` - *feat(approval): add unregistered review contract routes* |
 
-That commit carries the local application's key-set token verification, the
-staff read's `source` field, and the narrow local CORS with the harness
-runner.
+The first commit carries the local application's key-set token verification, the
+staff read's `source` field, and the narrow local CORS with the harness runner.
 
-This panel commit follows it. The backend commit is **not** amended to
-mention this one.
+The second carries the production-shaped routes - the version-bearing snapshot
+and the explicit action - the approved-reviewer check through the authoritative
+profile lookup, and the local integration tests. **They are not registered in
+the production router**, and this panel commit does not wire them either.
+
+This panel commit follows them. Neither backend commit is amended to mention
+this one.

@@ -20,8 +20,9 @@ export default function ContractReviewPanel({
   onSave,
 }: ContractReviewPanelProps) {
   const { snapshot, busy, actionable, frozen, notice, error, refusal, conflict } = state;
-  if (!snapshot) return null;
 
+  // The panel is shown even when there is NO snapshot: a failed read has to
+  // be visible, or the reviewer is left with a page that says nothing.
   return (
     <div
       style={{
@@ -31,36 +32,43 @@ export default function ContractReviewPanel({
       }}
       data-testid="contract-panel"
     >
-      <div>
-        <strong>Review status:</strong>{' '}
-        <span data-testid="contract-review-status">{snapshot.review_status}</span>
-        {'  '}
-        <strong>Approval match:</strong>{' '}
-        <span data-testid="contract-approval-match">
-          {snapshot.approval_match?.state}
-        </span>
-      </div>
-      <div data-testid="contract-versions">
-        content_revision={snapshot.content_revision} decision_seq=
-        {snapshot.decision_seq} row_version={snapshot.row_version}
-      </div>
-      <div data-testid="contract-policy">
-        policy={snapshot.policy?.approval_policy_revision} taxonomy=
-        {snapshot.policy?.taxonomy_version}
-      </div>
-      {snapshot.resolution && (
-        <div style={{ color: 'var(--error)' }} data-testid="contract-resolution">
-          The content does not resolve: {snapshot.resolution.reason}. The source
-          is shown, with the overrides applied.
-        </div>
-      )}
-      {snapshot.validation &&
-        snapshot.validation.issues &&
-        snapshot.validation.issues.length > 0 && (
-          <div style={{ color: 'var(--error)' }} data-testid="contract-validation">
-            {snapshot.validation.issues.map((issue) => issue.reason).join(', ')}
+      {snapshot && (
+        <>
+          <div>
+            <strong>Review status:</strong>{' '}
+            <span data-testid="contract-review-status">{snapshot.review_status}</span>
+            {'  '}
+            <strong>Approval match:</strong>{' '}
+            <span data-testid="contract-approval-match">
+              {snapshot.approval_match?.state}
+            </span>
           </div>
-        )}
+          <div data-testid="contract-versions">
+            content_revision={snapshot.content_revision} decision_seq=
+            {snapshot.decision_seq} row_version={snapshot.row_version}
+          </div>
+          <div data-testid="contract-policy">
+            policy={snapshot.policy?.approval_policy_revision} taxonomy=
+            {snapshot.policy?.taxonomy_version}
+          </div>
+          {snapshot.resolution && (
+            <div style={{ color: 'var(--error)' }} data-testid="contract-resolution">
+              The content does not resolve: {snapshot.resolution.reason}. The source
+              is shown, with the overrides applied.
+            </div>
+          )}
+          {snapshot.validation &&
+            snapshot.validation.issues &&
+            snapshot.validation.issues.length > 0 && (
+              <div style={{ color: 'var(--error)' }} data-testid="contract-validation">
+                {snapshot.validation.issues.map((issue) => issue.reason).join(', ')}
+              </div>
+            )}
+        </>
+      )}
+      {busy && !snapshot && (
+        <div data-testid="contract-loading">Loading the snapshot...</div>
+      )}
       {state.selectionReason && (
         <div style={{ color: 'var(--error)' }} data-testid="contract-selection-reason">
           {state.selectionReason}
@@ -90,36 +98,38 @@ export default function ContractReviewPanel({
           {JSON.stringify(refusal, null, 2)}
         </pre>
       )}
-      <div style={{ display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
-        <button
-          className="btn btn-secondary"
-          data-testid="contract-save"
-          onClick={onSave}
-          disabled={!actionable}
-        >
-          Save draft
-        </button>
-        {frozen && (
+      {snapshot && (
+        <div style={{ display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
           <button
             className="btn btn-secondary"
-            data-testid="contract-retry"
-            onClick={() => void state.retry()}
-            disabled={busy}
+            data-testid="contract-save"
+            onClick={onSave}
+            disabled={!actionable}
           >
-            Retry the last request
+            Save draft
           </button>
-        )}
-        {conflict && (
-          <button
-            className="btn btn-secondary"
-            data-testid="contract-reload"
-            onClick={() => void state.reload()}
-            disabled={busy}
-          >
-            Reload from the database
-          </button>
-        )}
-      </div>
+          {frozen && (
+            <button
+              className="btn btn-secondary"
+              data-testid="contract-retry"
+              onClick={() => void state.retry()}
+              disabled={busy}
+            >
+              Retry the last request
+            </button>
+          )}
+          {conflict && (
+            <button
+              className="btn btn-secondary"
+              data-testid="contract-reload"
+              onClick={() => void state.reload()}
+              disabled={busy}
+            >
+              Reload from the database
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

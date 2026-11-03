@@ -66,4 +66,23 @@ describe('the isolation', () => {
     }
     expect(offenders).toEqual([]);
   });
+
+  it('the production review path selects no transport by environment', () => {
+    // There is no flag and no environment-based selection: the review path
+    // never reads import.meta.env, so it cannot choose a transport, a base
+    // URL or a session from the environment.
+    const offenders: string[] = [];
+    for (const directory of ['review', 'pages', 'components']) {
+      for (const file of sourceFiles(join(SRC, directory))) {
+        // The tests are not production code, and this file names the very
+        // expression it looks for.
+        if (file.includes(`${join('__tests__')}`)) continue;
+        const text = readFileSync(file, 'utf-8');
+        if (/import\.meta\.env/.test(text)) {
+          offenders.push(file.replace(SRC, 'src'));
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
 });

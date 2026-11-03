@@ -13,6 +13,9 @@ const localReviewHtml = fileURLToPath(new URL('./local-review.html', import.meta
 const localReviewContractHtml = fileURLToPath(
   new URL('./local-review-contract.html', import.meta.url)
 )
+const localReviewApiHtml = fileURLToPath(
+  new URL('./local-review-api.html', import.meta.url)
+)
 
 export default defineConfig({
   plugins: [react()],
@@ -23,6 +26,7 @@ export default defineConfig({
       input: {
         'local-review': localReviewHtml,
         'local-review-contract': localReviewContractHtml,
+        'local-review-api': localReviewApiHtml,
       },
     },
   },

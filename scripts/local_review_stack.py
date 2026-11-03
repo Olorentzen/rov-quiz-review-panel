@@ -70,6 +70,9 @@ HARNESS_QUESTIONS: dict[str, tuple[str, bool]] = {
     "pageInvalid": ("local-harness-page-invalid", False),
     "pageConflict": ("local-harness-page-conflict", False),
     "pageRetry": ("local-harness-page-retry", False),
+    "apiEdit": ("local-harness-api-edit", False),
+    "apiConflict": ("local-harness-api-conflict", False),
+    "apiRetry": ("local-harness-api-retry", False),
 }
 
 _BASE_COLUMNS = """
@@ -165,7 +168,8 @@ def _create_users(local_stack: Any) -> dict[str, dict[str, str]]:
         }
 
     # The staff shadow: the APPROVED reviewer may act, the UNAPPROVED one may
-    # not, and the ordinary user is not staff at all.
+    # not, and the ordinary user is not staff at all. This is what the
+    # DATABASE checks.
     local_stack.psql(
         "insert into approval.staff (auth_user_id, role, approved) values "
         f"({_literal(created['reviewer']['id'])}, 'reviewer', true), "
@@ -173,6 +177,24 @@ def _create_users(local_stack: Any) -> dict[str, dict[str, str]]:
         "on conflict (auth_user_id) do update set "
         "role = excluded.role, approved = excluded.approved;"
     )
+
+    # The PROFILES rows: the authoritative record the API's own authentication
+    # boundary reads (the role AND the approved flag). public.profiles.id is
+    # a foreign key to auth.users(id), so the profile's id IS the auth user's
+    # id.
+    for key, role, approved in (
+        ("reviewer", "reviewer", True),
+        ("unapproved", "reviewer", False),
+        ("ordinary", "ordinary", True),
+    ):
+        user_id = created[key]["id"]
+        local_stack.psql(
+            "insert into public.profiles (id, auth_user_id, role, approved) "
+            f"values ({_literal(user_id)}, {_literal(user_id)}, {_literal(role)}, "
+            f"{'true' if approved else 'false'}) "
+            "on conflict (auth_user_id) do update set "
+            f"role = excluded.role, approved = excluded.approved;"
+        )
     return created
 
 

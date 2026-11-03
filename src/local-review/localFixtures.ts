@@ -83,6 +83,18 @@ export const LOCAL_FIXTURE_QUESTIONS: Array<{
     questionId: 'local-harness-page-retry',
     label: 'Local fixture: a page question for the lost response',
   },
+  {
+    questionId: 'local-harness-api-edit',
+    label: 'Local fixture: an API question to edit and approve',
+  },
+  {
+    questionId: 'local-harness-api-conflict',
+    label: 'Local fixture: an API question for the conflict',
+  },
+  {
+    questionId: 'local-harness-api-retry',
+    label: 'Local fixture: an API question for the lost response',
+  },
 ];
 
 const OPTIONS = ['Isolate', 'Reset', 'Log', 'Notify'];
