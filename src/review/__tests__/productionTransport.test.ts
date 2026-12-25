@@ -243,4 +243,160 @@ describe('the production transport', () => {
     expect(first.Authorization).toBe('Bearer ');
     expect(second.Authorization).toBe(`Bearer ${later('the-later-credential')}`);
   });
+
+  it('enables the bulk, delete and duplicate writers on the offline panel', () => {
+    // jsdom's hostname is localhost: the OFFLINE panel.
+    const transport = createReviewTransport({
+      baseUrl: BASE,
+      token: PLACEHOLDER,
+      fetchImpl: vi.fn(),
+    });
+    expect(transport.capabilities).toMatchObject({
+      bulk: true,
+      create: true,
+      duplicate: true,
+      delete: true,
+      groupAssignment: false,
+      triageMutation: false,
+      packs: false,
+      export: false,
+      publishing: false,
+      notes: false,
+    });
+  });
+
+  it('posts a single delete with the observed row version', async () => {
+    const { impl, calls } = mockFetch(() => ({
+      body: {
+        status: 'ok',
+        action: 'delete_questions',
+        deleted: ['q-1'],
+        mutated: true,
+      },
+    }));
+    const transport = createReviewTransport({
+      baseUrl: BASE,
+      token: PLACEHOLDER,
+      fetchImpl: impl,
+    });
+
+    const result = await transport.deleteQuestion!('q-1', {
+      request_id: 'req-1',
+      expected_row_version: 7,
+      approval_policy_revision: 'approval-policy-v1',
+      taxonomy_version: 'taxonomy-v1',
+    });
+
+    expect(calls[0].url).toBe(`${BASE}/review/questions/q-1/delete`);
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      request_id: 'req-1',
+      expected_row_version: 7,
+      approval_policy_revision: 'approval-policy-v1',
+      taxonomy_version: 'taxonomy-v1',
+    });
+    expect(result.deleted).toEqual(['q-1']);
+  });
+
+  it('posts the bulk delete as ONE request carrying every version', async () => {
+    const { impl, calls } = mockFetch(() => ({
+      body: {
+        status: 'ok',
+        action: 'delete_questions',
+        deleted: ['q-1', 'q-2'],
+        mutated: true,
+      },
+    }));
+    const transport = createReviewTransport({
+      baseUrl: BASE,
+      token: PLACEHOLDER,
+      fetchImpl: impl,
+    });
+
+    await transport.deleteQuestions!({
+      request_id: 'req-2',
+      question_ids: ['q-1', 'q-2'],
+      expected_row_versions: { 'q-1': 7, 'q-2': 3 },
+      approval_policy_revision: 'approval-policy-v1',
+      taxonomy_version: 'taxonomy-v1',
+    });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(`${BASE}/review/questions/bulk-delete`);
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      request_id: 'req-2',
+      question_ids: ['q-1', 'q-2'],
+      expected_row_versions: { 'q-1': 7, 'q-2': 3 },
+      approval_policy_revision: 'approval-policy-v1',
+      taxonomy_version: 'taxonomy-v1',
+    });
+  });
+
+  it('posts the duplicate and returns the new question id', async () => {
+    const { impl, calls } = mockFetch(() => ({
+      body: {
+        status: 'ok',
+        question_id: 'q-2',
+        action: 'create_custom',
+        origin: 'custom',
+        review_status: 'unreviewed',
+      },
+    }));
+    const transport = createReviewTransport({
+      baseUrl: BASE,
+      token: PLACEHOLDER,
+      fetchImpl: impl,
+    });
+
+    const created = await transport.duplicateQuestion!('q-1', {
+      request_id: 'req-3',
+      approval_policy_revision: 'approval-policy-v1',
+      taxonomy_version: 'taxonomy-v1',
+    });
+
+    expect(calls[0].url).toBe(`${BASE}/review/questions/q-1/duplicate`);
+    expect(calls[0].init?.method).toBe('POST');
+    expect(created.question_id).toBe('q-2');
+  });
+
+  it('posts the group and triage writes to their own routes', async () => {
+    const { impl, calls } = mockFetch(() => ({
+      body: { status: 'ok', row_version: 8 },
+    }));
+    const transport = createReviewTransport({
+      baseUrl: BASE,
+      token: PLACEHOLDER,
+      fetchImpl: impl,
+    });
+
+    await transport.setQuestionGroup!('q-1', {
+      request_id: 'req-4',
+      group_id: 'general-electrical',
+      expected_row_version: 7,
+      approval_policy_revision: 'approval-policy-v1',
+      taxonomy_version: 'taxonomy-v1',
+    });
+    await transport.recordTriageResult!('q-1', {
+      request_id: 'req-5',
+      triage_status: 'auto_rejected',
+      triage_result: { verdict: 'auto_rejected' },
+      expected_row_version: 7,
+      approval_policy_revision: 'approval-policy-v1',
+      taxonomy_version: 'taxonomy-v1',
+    });
+
+    expect(calls[0].url).toBe(`${BASE}/review/questions/q-1/group`);
+    expect(calls[1].url).toBe(`${BASE}/review/questions/q-1/triage`);
+    expect(calls[0].init?.method).toBe('POST');
+    expect(calls[1].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({
+      group_id: 'general-electrical',
+      expected_row_version: 7,
+    });
+    expect(JSON.parse(String(calls[1].init?.body))).toMatchObject({
+      triage_status: 'auto_rejected',
+      expected_row_version: 7,
+    });
+  });
 });
