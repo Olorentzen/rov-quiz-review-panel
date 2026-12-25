@@ -5,6 +5,11 @@
  *
  *   GET  {base}/review/questions/{question_id}/snapshot
  *   POST {base}/review/questions/{question_id}/actions
+ *   POST {base}/review/questions/{question_id}/delete
+ *   POST {base}/review/questions/bulk-delete
+ *   POST {base}/review/questions/{question_id}/duplicate
+ *   POST {base}/review/questions/{question_id}/group
+ *   POST {base}/review/questions/{question_id}/triage
  *
  * plus the browse and supporting reads that already exist.
  *
@@ -12,12 +17,14 @@
  * token = the current session token read at request time) and hands it to
  * ReviewPage, so the review editor speaks the contract.
  *
- * CAPABILITIES: the contract carries the snapshot, the version-bearing
- * actions, and creating a custom question (POST /review/questions now calls
- * approval.create_custom_question with the caller's token). Every other
- * control (bulk decisions, duplicate, delete, group assignment, triage
- * mutation, notes, packs, export, publishing) is declared unsupported so the
- * page HIDES it - a deferred control must not reach a dead legacy writer.
+ * CAPABILITIES are MODE-AWARE:
+ *
+ *   - creating a custom question is carried in BOTH modes;
+ *   - the bulk decisions, delete and duplicate are OFFLINE only: they write
+ *     through the contract, but a hosted panel must not be able to mass-edit
+ *     or remove rows;
+ *   - group assignment, triage mutation, notes, packs, export and publishing
+ *     stay unsupported, so the page HIDES those controls.
  *
  * The base URL and the token are PARAMETERS. That is what lets the same
  * transport be driven against the disposable local stack in a test, and it
@@ -25,6 +32,7 @@
  * decides, explicitly, what it talks to.
  */
 
+import { isHosted } from '../utils/featureFlags';
 import type {
   GroupOption,
   LearningCategory,
@@ -32,6 +40,12 @@ import type {
   ReviewManual,
 } from '../utils/api';
 import type {
+  QuestionDeleteRequest,
+  QuestionDeleteResponse,
+  QuestionDuplicateRequest,
+  QuestionGroupRequest,
+  QuestionsDeleteRequest,
+  QuestionTriageRequest,
   ReviewActionRequest,
   ReviewActionResponse,
   ReviewContractQuestion,
@@ -76,10 +90,15 @@ function toRefusal(status: number, payload: unknown): ReviewRefusal {
     body.detail && typeof body.detail === 'object'
       ? (body.detail as Record<string, unknown>)
       : body;
+  const reason =
+    typeof detail.reason === 'string'
+      ? detail.reason
+      : typeof body.detail === 'string'
+        ? body.detail
+        : `HTTP ${status}`;
   return {
     status,
-    reason:
-      typeof detail.reason === 'string' ? detail.reason : `HTTP ${status}`,
+    reason,
     ...(typeof detail.path === 'string' ? { path: detail.path } : {}),
     ...(Array.isArray(detail.issues) ? { issues: detail.issues } : {}),
   };
@@ -114,12 +133,17 @@ export function createReviewTransport(
     return (await response.json()) as T;
   }
 
+  // Mode-aware capabilities: the hosted panel carries only the
+  // non-destructive writes; the offline (developer) panel gets the bulk,
+  // delete and duplicate writers the contract routes carry.
+  const offline = !isHosted;
+
   return {
     capabilities: {
-      bulk: false,
+      bulk: offline,
       create: true,
-      duplicate: false,
-      delete: false,
+      duplicate: offline,
+      delete: offline,
       groupAssignment: false,
       triageMutation: false,
       packs: false,
@@ -142,6 +166,36 @@ export function createReviewTransport(
     applyAction: (questionId, body: ReviewActionRequest) =>
       request<ReviewActionResponse>(
         `/review/questions/${encodeURIComponent(questionId)}/actions`,
+        { method: 'POST', body: JSON.stringify(body) }
+      ),
+
+    deleteQuestion: (questionId: string, body: QuestionDeleteRequest) =>
+      request<QuestionDeleteResponse>(
+        `/review/questions/${encodeURIComponent(questionId)}/delete`,
+        { method: 'POST', body: JSON.stringify(body) }
+      ),
+
+    deleteQuestions: (body: QuestionsDeleteRequest) =>
+      request<QuestionDeleteResponse>('/review/questions/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+
+    duplicateQuestion: (questionId: string, body: QuestionDuplicateRequest) =>
+      request<ReviewActionResponse>(
+        `/review/questions/${encodeURIComponent(questionId)}/duplicate`,
+        { method: 'POST', body: JSON.stringify(body) }
+      ),
+
+    setQuestionGroup: (questionId: string, body: QuestionGroupRequest) =>
+      request<ReviewActionResponse>(
+        `/review/questions/${encodeURIComponent(questionId)}/group`,
+        { method: 'POST', body: JSON.stringify(body) }
+      ),
+
+    recordTriageResult: (questionId: string, body: QuestionTriageRequest) =>
+      request<ReviewActionResponse>(
+        `/review/questions/${encodeURIComponent(questionId)}/triage`,
         { method: 'POST', body: JSON.stringify(body) }
       ),
   };

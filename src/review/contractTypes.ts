@@ -127,6 +127,57 @@ export interface ReviewActionRequest {
   taxonomy_version: string;
 }
 
+/** Delete ONE question, against the row version the panel observed. */
+export interface QuestionDeleteRequest {
+  request_id: string;
+  expected_row_version: number;
+  approval_policy_revision: string;
+  taxonomy_version: string;
+}
+
+/** Delete questions, each against the row version the panel observed. */
+export interface QuestionsDeleteRequest {
+  request_id: string;
+  question_ids: string[];
+  expected_row_versions: Record<string, number>;
+  approval_policy_revision: string;
+  taxonomy_version: string;
+}
+
+/** What a delete reports back. */
+export interface QuestionDeleteResponse {
+  status?: string;
+  action?: string;
+  deleted?: string[];
+  mutated?: boolean;
+}
+
+/** Duplicate a question as a new custom question. */
+export interface QuestionDuplicateRequest {
+  request_id: string;
+  approval_policy_revision: string;
+  taxonomy_version: string;
+}
+
+/** Assign a question to a group (null clears the assignment). */
+export interface QuestionGroupRequest {
+  request_id: string;
+  group_id: string | null;
+  expected_row_version: number;
+  approval_policy_revision: string;
+  taxonomy_version: string;
+}
+
+/** Record a triage result for a question. */
+export interface QuestionTriageRequest {
+  request_id: string;
+  triage_status: string;
+  triage_result?: Record<string, unknown> | null;
+  expected_row_version: number;
+  approval_policy_revision: string;
+  taxonomy_version: string;
+}
+
 /** The operation's result. */
 export interface ReviewActionResponse {
   status?: string;

@@ -97,6 +97,14 @@ function filterQuestions(questions: Question[], filters: FilterState): Question[
   });
 }
 
+/** A request id that survives environments without crypto.randomUUID. */
+function newRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
 function reviewItemToQuestion(item: QuestionReviewItem): Question {
   return {
     question_id: item.questionId,
@@ -401,13 +409,93 @@ export default function ReviewPage({ transport }: ReviewPageProps = {}) {
     [transport, contract, handleUpdateQuestion]
   );
 
+  /**
+   * Apply ONE decision to each question through the contract.
+   *
+   * Each row's request carries the versions and the policy of THAT row's
+   * snapshot - never the browse list row, which is only a summary. One
+   * refused row does not stop the others; its error is collected.
+   */
+  const contractBulkDecide = useCallback(
+    async (ids: string[], action: 'approve' | 'reject', reason: string | null) => {
+      const succeeded: string[] = [];
+      const failed: Array<{ questionId: string; error: string }> = [];
+      if (!transport) return { succeeded, failed };
+      for (const questionId of ids) {
+        try {
+          const snap = await transport.readSnapshot(questionId);
+          await transport.applyAction(questionId, {
+            request_id: newRequestId(),
+            expected_content_revision: snap.content_revision,
+            expected_decision_seq: snap.decision_seq,
+            expected_row_version: snap.row_version,
+            action,
+            overrides: {},
+            rejection_reason: action === 'reject' ? reason : null,
+            approval_policy_revision: snap.policy.approval_policy_revision,
+            taxonomy_version: snap.policy.taxonomy_version,
+          });
+          succeeded.push(questionId);
+        } catch (err) {
+          failed.push({
+            questionId,
+            error: err instanceof Error ? err.message : 'Unknown error',
+          });
+        }
+      }
+      return { succeeded, failed };
+    },
+    [transport]
+  );
+
+  /** After a contract write: reread the list and the open snapshot. */
+  const refreshAfterContractWrite = useCallback(
+    async (changedIds: string[]) => {
+      await loadQuestions();
+      if (selectedQuestionId && changedIds.includes(selectedQuestionId)) {
+        // The open question moved on: reload its snapshot deliberately, so
+        // the editor is not left on versions that are already stale.
+        await contract.reload();
+      }
+    },
+    [loadQuestions, selectedQuestionId, contract]
+  );
+
   const handleBulkSetReviewStatus = useCallback(async (status: ReviewStatus) => {
     if (!can('bulk')) return;
+    const toUpdate = questions2.filter(q => selectedQuestionIds.has(q.question_id));
+
+    if (transport) {
+      // The contract has approve, reject and save - not "back to
+      // unreviewed", and a rejection always carries a reason.
+      if (status !== 'approved') {
+        toast.error(
+          status === 'unreviewed'
+            ? 'The review contract cannot move a question back to unreviewed.'
+            : 'A bulk rejection goes through the reject action, with a reason.'
+        );
+        return;
+      }
+      const { succeeded, failed } = await contractBulkDecide(
+        toUpdate.map(q => q.question_id), 'approve', null);
+      await refreshAfterContractWrite(succeeded);
+      if (failed.length > 0) {
+        toast.error(
+          `Failed to update ${failed.length} of ${toUpdate.length} question${toUpdate.length === 1 ? '' : 's'}: ${failed[0].error}`,
+        );
+      } else if (succeeded.length > 0) {
+        toast.success(
+          `${succeeded.length} question${succeeded.length === 1 ? '' : 's'} marked approved`,
+        );
+      }
+      setSelectedQuestionIds(new Set());
+      return;
+    }
+
     const triageStatus: TriageStatus =
       status === 'approved' ? 'approved'
       : status === 'rejected' ? 'rejected'
       : 'needs_review';
-    const toUpdate = questions2.filter(q => selectedQuestionIds.has(q.question_id));
     const succeeded: QuestionReviewItem[] = [];
     const failed: Array<{ questionId: string; error: string }> = [];
     for (const q of toUpdate) {
@@ -440,11 +528,29 @@ export default function ReviewPage({ transport }: ReviewPageProps = {}) {
       );
     }
     setSelectedQuestionIds(new Set());
-  }, [questions2, selectedQuestionIds, questions, toast, can]);
+  }, [questions2, selectedQuestionIds, questions, toast, can, transport, contractBulkDecide, refreshAfterContractWrite]);
 
   const handleBulkReject = useCallback(async (reason: string) => {
     if (!can('bulk')) return;
     const toUpdate = questions2.filter(q => selectedQuestionIds.has(q.question_id));
+
+    if (transport) {
+      const { succeeded, failed } = await contractBulkDecide(
+        toUpdate.map(q => q.question_id), 'reject', reason);
+      await refreshAfterContractWrite(succeeded);
+      if (failed.length > 0) {
+        toast.error(
+          `Failed to reject ${failed.length} of ${toUpdate.length} question${toUpdate.length === 1 ? '' : 's'}: ${failed[0].error}`,
+        );
+      } else if (succeeded.length > 0) {
+        toast.success(
+          `Rejected ${succeeded.length} question${succeeded.length === 1 ? '' : 's'} (${reason})`,
+        );
+      }
+      setSelectedQuestionIds(new Set());
+      return;
+    }
+
     const succeeded: QuestionReviewItem[] = [];
     const failed: Array<{ questionId: string; error: string }> = [];
     for (const q of toUpdate) {
@@ -481,12 +587,55 @@ export default function ReviewPage({ transport }: ReviewPageProps = {}) {
       );
     }
     setSelectedQuestionIds(new Set());
-  }, [questions2, selectedQuestionIds, questions, toast, can]);
+  }, [questions2, selectedQuestionIds, questions, toast, can, transport, contractBulkDecide, refreshAfterContractWrite]);
 
   const handleBulkDelete = useCallback(async () => {
     if (!can('bulk')) return;
     const toDelete = questions2.filter(q => selectedQuestionIds.has(q.question_id));
     if (!confirm(`Delete ${toDelete.length} question${toDelete.length === 1 ? '' : 's'}?`)) return;
+
+    if (transport) {
+      // Each row's row_version and the policy come from that row's own
+      // snapshot; the bulk delete is ONE request carrying all of them.
+      if (!transport.deleteQuestions) return;
+      const ids = toDelete.map(q => q.question_id);
+      const versions: Record<string, number> = {};
+      let policy: { approval_policy_revision: string; taxonomy_version: string } | null = null;
+      try {
+        for (const questionId of ids) {
+          const snap = await transport.readSnapshot(questionId);
+          versions[questionId] = snap.row_version;
+          policy = policy ?? {
+            approval_policy_revision: snap.policy.approval_policy_revision,
+            taxonomy_version: snap.policy.taxonomy_version,
+          };
+        }
+        if (!policy) return;
+        const result = await transport.deleteQuestions({
+          request_id: newRequestId(),
+          question_ids: ids,
+          expected_row_versions: versions,
+          approval_policy_revision: policy.approval_policy_revision,
+          taxonomy_version: policy.taxonomy_version,
+        });
+        const deleted = result.deleted ?? ids;
+        await loadQuestions();
+        if (selectedQuestionId && deleted.includes(selectedQuestionId)) {
+          setSelectedQuestionId(null);
+          await contract.select(null);
+        }
+        toast.success(
+          `Deleted ${deleted.length} question${deleted.length === 1 ? '' : 's'}`,
+        );
+      } catch (err) {
+        toast.error(
+          `Failed to delete: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        );
+      }
+      setSelectedQuestionIds(new Set());
+      return;
+    }
+
     const failed: Array<{ questionId: string; error: string }> = [];
     const deletedIds: string[] = [];
     for (const q of toDelete) {
@@ -518,7 +667,7 @@ export default function ReviewPage({ transport }: ReviewPageProps = {}) {
       toast.error(`Failed to delete ${failed.length} question${failed.length === 1 ? '' : 's'}: ${failed[0].error}`);
       setSelectedQuestionIds(new Set());
     }
-  }, [questions2, selectedQuestionIds, questions, toast, can]);
+  }, [questions2, selectedQuestionIds, questions, toast, can, transport, loadQuestions, selectedQuestionId, contract]);
 
   const handleToggleSelect = useCallback((questionId: string) => {
     setSelectedQuestionIds(prev => {
@@ -654,6 +803,34 @@ export default function ReviewPage({ transport }: ReviewPageProps = {}) {
               onUpdate={editorOnUpdate}
               onDuplicate={async (q) => {
                 if (!can('duplicate')) return;
+                if (transport) {
+                  // The source is the question the snapshot was read for;
+                  // the copy is made from its saved effective content, so
+                  // unsaved draft edits are NOT promoted into the copy.
+                  const snap = contract.snapshot;
+                  if (!snap || !transport.duplicateQuestion) return;
+                  try {
+                    const created = await transport.duplicateQuestion(
+                      snap.question_id,
+                      {
+                        request_id: newRequestId(),
+                        approval_policy_revision: snap.policy.approval_policy_revision,
+                        taxonomy_version: snap.policy.taxonomy_version,
+                      }
+                    );
+                    await loadQuestions();
+                    if (created.question_id) {
+                      setSelectedQuestionId(created.question_id);
+                      await contract.select(created.question_id);
+                    }
+                    toast.success('Question duplicated');
+                  } catch (err) {
+                    toast.error(
+                      `Duplicate failed: ${err instanceof Error ? err.message : 'Unknown error'}`,
+                    );
+                  }
+                  return;
+                }
                 const reviewItem = questions.find(rq => rq.questionId === q.question_id);
                 if (!reviewItem) return;
                 try {
@@ -664,6 +841,29 @@ export default function ReviewPage({ transport }: ReviewPageProps = {}) {
               }}
               onDelete={async (questionId) => {
                 if (!can('delete')) return;
+                if (transport) {
+                  const snap = contract.snapshot;
+                  if (!snap || snap.question_id !== questionId) return;
+                  if (!transport.deleteQuestion) return;
+                  if (!confirm('Delete this question?')) return;
+                  try {
+                    await transport.deleteQuestion(questionId, {
+                      request_id: newRequestId(),
+                      expected_row_version: snap.row_version,
+                      approval_policy_revision: snap.policy.approval_policy_revision,
+                      taxonomy_version: snap.policy.taxonomy_version,
+                    });
+                    setSelectedQuestionId(null);
+                    await contract.select(null);
+                    await loadQuestions();
+                    toast.success('Question deleted');
+                  } catch (err) {
+                    toast.error(
+                      `Delete failed: ${err instanceof Error ? err.message : 'Unknown error'}`,
+                    );
+                  }
+                  return;
+                }
                 const reviewItem = questions.find(rq => rq.questionId === questionId);
                 if (!reviewItem) return;
                 if (!confirm('Delete this question?')) return;
