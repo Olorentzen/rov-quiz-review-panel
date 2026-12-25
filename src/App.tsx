@@ -1,11 +1,12 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import UploadPage from './pages/UploadPage';
 import RunsPage from './pages/RunsPage';
 import ReviewPage from './pages/ReviewPage';
 import PacksPage from './pages/PacksPage';
 import GroupsPage from './pages/GroupsPage';
 import { ToastProvider } from './components/Toast';
-import { checkHealth, clearAuthToken } from './utils/api';
+import { checkHealth, clearAuthToken, getAuthToken } from './utils/api';
+import { createReviewTransport } from './review/productionTransport';
 import {
   signInWithPassword,
   signUp,
@@ -18,7 +19,7 @@ import {
   fetchUserRole,
   type UserRoleInfo,
 } from './lib/supabase';
-import { canAccessUploads, canAccessRuns } from './utils/featureFlags';
+import { canAccessUploads, canAccessRuns, API_BASE } from './utils/featureFlags';
 
 type Tab = 'upload' | 'runs' | 'review' | 'packs' | 'groups';
 type AppState = 'checking' | 'unauthenticated' | 'awaiting_approval' | 'unauthorized' | 'authenticated' | 'profile_setup_failed';
@@ -587,6 +588,16 @@ export default function App() {
   // Prevent double-processing when both getSession() and onAuthStateChange fire
   const authHandledRef = useRef(false);
 
+  // The review-contract transport. Built once; the token getter reads the
+  // current session token at request time so a later sign-in still works.
+  const reviewTransport = useMemo(
+    () => createReviewTransport({
+      baseUrl: API_BASE,
+      token: () => getAuthToken() ?? '',
+    }),
+    []
+  );
+
   // Check if we're on the update-password route
   useEffect(() => {
     const path = window.location.pathname;
@@ -885,7 +896,7 @@ export default function App() {
         {activeTab === 'runs' && (
           <RunsPage onSelectJob={jobId => setSelectedJobId(jobId)} />
         )}
-        {activeTab === 'review' && <ReviewPage />}
+        {activeTab === 'review' && <ReviewPage transport={reviewTransport} />}
         {activeTab === 'packs' && <PacksPage />}
         {activeTab === 'groups' && <GroupsPage />}
       </main>
