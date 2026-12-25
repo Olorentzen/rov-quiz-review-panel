@@ -8,10 +8,15 @@
  *
  * plus the browse and supporting reads that already exist.
  *
- * It is NOT wired into the normal application entry point. Nothing in the
- * production app constructs it, so the normal ReviewPage keeps its legacy
- * path until the cutover is authorised. It is here, complete and tested, so
- * that the cutover is a wiring change and not a rewrite.
+ * WIRED: the production App shell constructs it once (base = API_BASE,
+ * token = the current session token read at request time) and hands it to
+ * ReviewPage, so the review editor speaks the contract.
+ *
+ * CAPABILITIES: the contract carries the snapshot and the version-bearing
+ * actions, nothing else. Every other control (bulk decisions, create,
+ * duplicate, delete, group assignment, triage mutation, notes, packs,
+ * export, publishing) is declared unsupported so the page HIDES it - a
+ * deferred control must not be able to reach the legacy writers at all.
  *
  * The base URL and the token are PARAMETERS. That is what lets the same
  * transport be driven against the disposable local stack in a test, and it
@@ -110,15 +115,15 @@ export function createReviewTransport(
 
   return {
     capabilities: {
-      bulk: true,
-      create: true,
-      duplicate: true,
-      delete: true,
-      groupAssignment: true,
-      triageMutation: true,
-      packs: true,
-      export: true,
-      publishing: true,
+      bulk: false,
+      create: false,
+      duplicate: false,
+      delete: false,
+      groupAssignment: false,
+      triageMutation: false,
+      packs: false,
+      export: false,
+      publishing: false,
       notes: false,
     },
 
