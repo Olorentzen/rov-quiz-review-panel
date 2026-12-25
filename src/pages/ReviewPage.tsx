@@ -605,10 +605,18 @@ export default function ReviewPage({ transport }: ReviewPageProps = {}) {
         for (const questionId of ids) {
           const snap = await transport.readSnapshot(questionId);
           versions[questionId] = snap.row_version;
-          policy = policy ?? {
+          const rowPolicy = {
             approval_policy_revision: snap.policy.approval_policy_revision,
             taxonomy_version: snap.policy.taxonomy_version,
           };
+          if (
+            policy &&
+            (rowPolicy.approval_policy_revision !== policy.approval_policy_revision ||
+              rowPolicy.taxonomy_version !== policy.taxonomy_version)
+          ) {
+            throw new Error('the selected rows were read under different policy versions');
+          }
+          policy = policy ?? rowPolicy;
         }
         if (!policy) return;
         const result = await transport.deleteQuestions({

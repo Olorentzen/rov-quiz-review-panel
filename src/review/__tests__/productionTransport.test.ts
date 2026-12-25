@@ -355,7 +355,7 @@ describe('the production transport', () => {
       taxonomy_version: 'taxonomy-v1',
     });
 
-    expect(calls[0].url).toBe(`${BASE}/review/questions/q-1/duplicate`);
+    expect(calls[0].url).toBe(`${BASE}/review/questions/q-1/copy`);
     expect(calls[0].init?.method).toBe('POST');
     expect(created.question_id).toBe('q-2');
   });

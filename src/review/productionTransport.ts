@@ -7,7 +7,8 @@
  *   POST {base}/review/questions/{question_id}/actions
  *   POST {base}/review/questions/{question_id}/delete
  *   POST {base}/review/questions/bulk-delete
- *   POST {base}/review/questions/{question_id}/duplicate
+ *   POST {base}/review/questions/{question_id}/duplicate (legacy path; the
+ *        contract duplicate is POST {base}/review/questions/{question_id}/copy)
  *   POST {base}/review/questions/{question_id}/group
  *   POST {base}/review/questions/{question_id}/triage
  *
@@ -138,7 +139,11 @@ export function createReviewTransport(
   // delete and duplicate writers the contract routes carry.
   const offline = !isHosted;
 
-  return {
+  // The bulk decisions in the page are panel-orchestrated over the action
+  // route, so there is nothing extra to carry for them. The destructive
+  // writers are attached ONLY on the offline transport: a hosted transport
+  // does not even carry the method, so a hidden control cannot call one.
+  const transport: ReviewTransport = {
     capabilities: {
       bulk: offline,
       create: true,
@@ -169,24 +174,6 @@ export function createReviewTransport(
         { method: 'POST', body: JSON.stringify(body) }
       ),
 
-    deleteQuestion: (questionId: string, body: QuestionDeleteRequest) =>
-      request<QuestionDeleteResponse>(
-        `/review/questions/${encodeURIComponent(questionId)}/delete`,
-        { method: 'POST', body: JSON.stringify(body) }
-      ),
-
-    deleteQuestions: (body: QuestionsDeleteRequest) =>
-      request<QuestionDeleteResponse>('/review/questions/bulk-delete', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      }),
-
-    duplicateQuestion: (questionId: string, body: QuestionDuplicateRequest) =>
-      request<ReviewActionResponse>(
-        `/review/questions/${encodeURIComponent(questionId)}/duplicate`,
-        { method: 'POST', body: JSON.stringify(body) }
-      ),
-
     setQuestionGroup: (questionId: string, body: QuestionGroupRequest) =>
       request<ReviewActionResponse>(
         `/review/questions/${encodeURIComponent(questionId)}/group`,
@@ -199,4 +186,34 @@ export function createReviewTransport(
         { method: 'POST', body: JSON.stringify(body) }
       ),
   };
+
+  if (offline) {
+    transport.deleteQuestion = (
+      questionId: string,
+      body: QuestionDeleteRequest
+    ) =>
+      request<QuestionDeleteResponse>(
+        `/review/questions/${encodeURIComponent(questionId)}/delete`,
+        { method: 'POST', body: JSON.stringify(body) }
+      );
+
+    transport.deleteQuestions = (body: QuestionsDeleteRequest) =>
+      request<QuestionDeleteResponse>('/review/questions/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+
+    // The copy route: /duplicate belongs to the legacy writer, which would
+    // shadow a contract route on the same path.
+    transport.duplicateQuestion = (
+      questionId: string,
+      body: QuestionDuplicateRequest
+    ) =>
+      request<ReviewActionResponse>(
+        `/review/questions/${encodeURIComponent(questionId)}/copy`,
+        { method: 'POST', body: JSON.stringify(body) }
+      );
+  }
+
+  return transport;
 }
