@@ -12,11 +12,12 @@
  * token = the current session token read at request time) and hands it to
  * ReviewPage, so the review editor speaks the contract.
  *
- * CAPABILITIES: the contract carries the snapshot and the version-bearing
- * actions, nothing else. Every other control (bulk decisions, create,
- * duplicate, delete, group assignment, triage mutation, notes, packs,
- * export, publishing) is declared unsupported so the page HIDES it - a
- * deferred control must not be able to reach the legacy writers at all.
+ * CAPABILITIES: the contract carries the snapshot, the version-bearing
+ * actions, and creating a custom question (POST /review/questions now calls
+ * approval.create_custom_question with the caller's token). Every other
+ * control (bulk decisions, duplicate, delete, group assignment, triage
+ * mutation, notes, packs, export, publishing) is declared unsupported so the
+ * page HIDES it - a deferred control must not reach a dead legacy writer.
  *
  * The base URL and the token are PARAMETERS. That is what lets the same
  * transport be driven against the disposable local stack in a test, and it
@@ -116,7 +117,7 @@ export function createReviewTransport(
   return {
     capabilities: {
       bulk: false,
-      create: false,
+      create: true,
       duplicate: false,
       delete: false,
       groupAssignment: false,
